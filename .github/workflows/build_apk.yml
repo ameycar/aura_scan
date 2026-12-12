@@ -19,6 +19,9 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Configurar cache de Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Configurar Flutter (stable)
         uses: subosito/flutter-action@v2
         with:
@@ -44,7 +47,13 @@ jobs:
           fi
 
       - name: Compilar APK Release
-        run: flutter build apk --release
+        run: |
+          for i in 1 2 3; do
+            flutter build apk --release && break
+            echo "Intento $i fallo (posible limite 429 de Maven Central). Reintentando en 20s..."
+            sleep 20
+          done
+          test -f build/app/outputs/flutter-apk/app-release.apk
 
       - name: Renombrar instalador a AURA_SCAN.apk
         run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/AURA_SCAN.apk
