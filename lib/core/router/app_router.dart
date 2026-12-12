@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../features/documents/document_viewer_screen.dart';
 import '../../features/documents/documents_screen.dart';
+import '../../features/documents/models/aura_document.dart';
 import '../../features/finance/finance_screen.dart';
 import '../../features/home/home_screen.dart';
+import '../../features/scanner/scan_review_screen.dart';
 import '../../features/scanner/scanner_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../shared/widgets/aura_scaffold_shell.dart';
@@ -57,7 +60,29 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/scanner',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const ScannerScreen(),
+        builder: (context, state) {
+          final modeParam = state.uri.queryParameters['mode'];
+          final initialMode = int.tryParse(modeParam ?? '') ?? 0;
+          return ScannerScreen(initialMode: initialMode);
+        },
+      ),
+      GoRoute(
+        path: '/scanner/review',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          final args = state.extra is ScanReviewArgs
+              ? state.extra as ScanReviewArgs
+              : const ScanReviewArgs(initialPages: []);
+          return ScanReviewScreen(args: args);
+        },
+      ),
+      GoRoute(
+        path: '/documents/view',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          final doc = state.extra as AuraDocument;
+          return DocumentViewerScreen(document: doc);
+        },
       ),
     ],
   );

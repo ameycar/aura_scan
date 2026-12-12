@@ -28,11 +28,29 @@ jobs:
       - name: Instalar dependencias
         run: flutter pub get
 
+      - name: Configurar firma digital permanente
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/aura-release-key.jks
+            printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=aura-release-key.jks\n" "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
+            echo "Firma digital Release aplicada."
+          else
+            echo "Secrets de firma no configurados aun; se compila con firma temporal."
+          fi
+
       - name: Compilar APK Release
         run: flutter build apk --release
 
-      - name: Subir APK compilado
+      - name: Renombrar instalador a AURA_SCAN.apk
+        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/AURA_SCAN.apk
+
+      - name: Subir AURA_SCAN.apk
         uses: actions/upload-artifact@v4
         with:
-          name: aura-scan-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: AURA_SCAN_APK
+          path: build/app/outputs/flutter-apk/AURA_SCAN.apk
