@@ -38,6 +38,7 @@ class DocumentStorage {
     required int pageCount,
     required Uint8List fileBytes,
     List<Uint8List> sourcePages = const [],
+    String ocrText = '',
   }) async {
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     _webMemoryFiles[id] = fileBytes;
@@ -54,6 +55,7 @@ class DocumentStorage {
       pageCount: pageCount,
       sizeBytes: fileBytes.length,
       filePath: 'memory://$id',
+      ocrText: ocrText.trim(),
       sourcePagePaths: List.generate(
         sourcePages.length,
         (i) => 'memory://$id/page_$i',
@@ -75,6 +77,7 @@ class DocumentStorage {
     required int pageCount,
     required Uint8List fileBytes,
     List<Uint8List> sourcePages = const [],
+    String? ocrText,
   }) async {
     _webMemoryFiles[existing.id] = fileBytes;
     if (sourcePages.isNotEmpty) {
@@ -88,6 +91,7 @@ class DocumentStorage {
       pageCount: pageCount,
       sizeBytes: fileBytes.length,
       filePath: 'memory://${existing.id}',
+      ocrText: ocrText?.trim() ?? existing.ocrText,
       sourcePagePaths: sourcePages.isNotEmpty
           ? List.generate(
               sourcePages.length,
@@ -102,6 +106,21 @@ class DocumentStorage {
         .toList();
     await _persistList(prefs, updatedList);
     return updatedDoc;
+  }
+
+  static Future<List<AuraDocument>> updateOcrText(
+    SharedPreferences prefs,
+    AuraDocument doc,
+    String ocrText,
+  ) async {
+    final updated = loadDocumentsSync(prefs).map((item) {
+      if (item.id == doc.id) {
+        return item.copyWith(ocrText: ocrText.trim());
+      }
+      return item;
+    }).toList();
+    await _persistList(prefs, updated);
+    return updated;
   }
 
   static Future<Uint8List?> readDocumentBytes(AuraDocument doc) async {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../features/assistant/assistant_screen.dart';
 import '../../features/documents/document_viewer_screen.dart';
 import '../../features/documents/documents_screen.dart';
 import '../../features/documents/models/aura_document.dart';
@@ -83,6 +84,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           final doc = state.extra as AuraDocument;
           return DocumentViewerScreen(document: doc);
         },
+      ),
+      GoRoute(
+        path: '/assistant',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const AssistantScreen(),
       ),
     ],
   );

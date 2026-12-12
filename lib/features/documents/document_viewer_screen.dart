@@ -1,10 +1,14 @@
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
+import '../finance/models/finance_transaction.dart';
+import '../finance/providers/finance_provider.dart';
+import '../intelligence/services/document_intelligence.dart';
+import '../intelligence/services/ocr_engine.dart';
 import '../scanner/scan_review_screen.dart';
 import '../scanner/services/document_processor.dart';
 import 'data/document_storage.dart';
@@ -29,6 +33,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   Uint8List? _bytes;
   bool _loading = true;
   bool _openingEditor = false;
+  bool _runningOcr = false;
   int _reloadToken = 0;
 
   @override
@@ -67,6 +72,203 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
         text: _doc.title,
       );
     }
+  }
+
+  Future<void> _runOcrOnSavedDocument() async {
+    if (_runningOcr) return;
+    setState(() => _runningOcr = true);
+    try {
+      final pages = await DocumentStorage.readEditablePages(_doc);
+      if (pages.isEmpty) return;
+      final text = await OcrEngine.recognizePages(pages);
+      await ref.read(documentsProvider.notifier).updateOcrText(_doc, text);
+      if (!mounted) return;
+      setState(() => _doc = _doc.copyWith(ocrText: text));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            text.isEmpty
+                ? 'No se detectó texto legible en este documento.'
+                : 'Texto OCR extraído e indexado en tu bóveda.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error al ejecutar OCR: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _runningOcr = false);
+    }
+  }
+
+  Future<void> _openOcrInsightsSheet() async {
+    final colors = context.auraColors;
+    final textTheme = Theme.of(context).textTheme;
+    final analysis = DocumentIntelligence.analyze(
+      _doc.ocrText,
+      fallbackCategory: _doc.category,
+    );
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: colors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.auto_awesome_rounded, color: colors.accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Texto OCR e Inteligencia Local',
+                        style: textTheme.titleMedium,
+                      ),
+                    ),
+                    if (_doc.ocrText.isNotEmpty)
+                      IconButton(
+                        tooltip: 'Copiar texto',
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: _doc.ocrText),
+                          );
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Texto copiado al portapapeles.'),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.copy_rounded, size: 20),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (_doc.ocrText.isEmpty) ...[
+                  Text(
+                    'Este documento todavía no tiene texto OCR indexado.',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  if (OcrEngine.supportsLocalOcr)
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(sheetContext);
+                        await _runOcrOnSavedDocument();
+                      },
+                      icon: const Icon(Icons.document_scanner_outlined),
+                      label: const Text('Analizar texto ahora (Offline)'),
+                    ),
+                ] else ...[
+                  if (analysis.formattedAmount != null ||
+                      analysis.vendor != null ||
+                      analysis.taxId != null)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: colors.background,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: colors.border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Datos detectados (${analysis.suggestedCategory})',
+                            style: textTheme.labelMedium?.copyWith(
+                              color: colors.accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          if (analysis.vendor != null)
+                            Text('Emisor: ${analysis.vendor}'),
+                          if (analysis.taxId != null)
+                            Text('RUC / ID: ${analysis.taxId}'),
+                          if (analysis.formattedDate != null)
+                            Text('Fecha: ${analysis.formattedDate}'),
+                          if (analysis.formattedAmount != null)
+                            Text('Total: ${analysis.formattedAmount}'),
+                        ],
+                      ),
+                    ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 240),
+                    child: SingleChildScrollView(
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: colors.background,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: colors.border),
+                        ),
+                        child: SelectableText(
+                          _doc.ocrText,
+                          style: textTheme.bodyMedium?.copyWith(fontSize: 13),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      if (analysis.totalAmount != null)
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: () async {
+                              await ref
+                                  .read(financeProvider.notifier)
+                                  .addTransaction(
+                                    title: analysis.vendor ?? _doc.title,
+                                    amount: analysis.totalAmount!,
+                                    type: TransactionType.expense,
+                                    category: analysis.expenseCategory,
+                                    currency: analysis.currency,
+                                    date: analysis.detectedDate ?? _doc.createdAt,
+                                    vendor: analysis.vendor ?? '',
+                                    documentId: _doc.id,
+                                    notes: 'Confirmado desde ${_doc.title}',
+                                  );
+                              if (!sheetContext.mounted) return;
+                              Navigator.pop(sheetContext);
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Movimiento ${analysis.formattedAmount} confirmado en Finanzas.',
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.add_chart_rounded, size: 18),
+                            label: const Text('Confirmar en Finanzas'),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _openEditor() async {
@@ -172,6 +374,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   Widget build(BuildContext context) {
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
+    final hasOcr = _doc.ocrText.trim().isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(
@@ -192,6 +395,14 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Texto OCR e Inteligencia',
+            onPressed: _runningOcr ? null : _openOcrInsightsSheet,
+            icon: Icon(
+              Icons.auto_awesome_rounded,
+              color: hasOcr ? colors.accent : colors.textSecondary,
+            ),
+          ),
+          IconButton(
             tooltip: 'Renombrar',
             onPressed: _renameDialog,
             icon: const Icon(Icons.drive_file_rename_outline_rounded),
@@ -203,45 +414,109 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
           ),
         ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _bytes == null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(28),
-                    child: Text(
-                      'El archivo no está disponible en memoria local.',
-                      textAlign: TextAlign.center,
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: colors.textSecondary,
-                      ),
-                    ),
+      body: Column(
+        children: [
+          if (!_loading && _bytes != null)
+            InkWell(
+              onTap: _runningOcr
+                  ? null
+                  : (hasOcr || !OcrEngine.supportsLocalOcr
+                      ? _openOcrInsightsSheet
+                      : _runOcrOnSavedDocument),
+              child: Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  border: Border(
+                    bottom: BorderSide(color: colors.border),
                   ),
-                )
-              : _doc.isPdf
-                  ? PdfPreview(
-                      key: ValueKey('${_doc.id}_$_reloadToken'),
-                      build: (_) async => _bytes!,
-                      useActions: false,
-                      canChangeOrientation: false,
-                      canChangePageFormat: false,
-                      canDebug: false,
-                      allowPrinting: false,
-                      allowSharing: false,
-                      scrollViewDecoration: BoxDecoration(
-                        color: colors.background,
+                ),
+                child: Row(
+                  children: [
+                    if (_runningOcr)
+                      const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    else
+                      Icon(
+                        hasOcr
+                            ? Icons.text_snippet_outlined
+                            : Icons.auto_awesome_outlined,
+                        size: 18,
+                        color: colors.accent,
                       ),
-                    )
-                  : InteractiveViewer(
-                      minScale: 0.8,
-                      maxScale: 4.0,
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Image.memory(_bytes!, fit: BoxFit.contain),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _runningOcr
+                            ? 'Leyendo texto OCR en el dispositivo...'
+                            : (hasOcr
+                                ? 'OCR indexado • Toca para ver, copiar o pasar a Finanzas'
+                                : (OcrEngine.supportsLocalOcr
+                                    ? 'Sin OCR aún • Toca aquí para extraer texto local'
+                                    : 'Ver panel de texto e inteligencia local')),
+                        style: textTheme.labelMedium?.copyWith(
+                          color: colors.textPrimary,
                         ),
                       ),
                     ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: colors.textSecondary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _bytes == null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(28),
+                          child: Text(
+                            'El archivo no está disponible en memoria local.',
+                            textAlign: TextAlign.center,
+                            style: textTheme.bodyMedium?.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      )
+                    : _doc.isPdf
+                        ? PdfPreview(
+                            key: ValueKey('${_doc.id}_$_reloadToken'),
+                            build: (_) async => _bytes!,
+                            useActions: false,
+                            canChangeOrientation: false,
+                            canChangePageFormat: false,
+                            canDebug: false,
+                            allowPrinting: false,
+                            allowSharing: false,
+                            scrollViewDecoration: BoxDecoration(
+                              color: colors.background,
+                            ),
+                          )
+                        : InteractiveViewer(
+                            minScale: 0.8,
+                            maxScale: 4.0,
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child:
+                                    Image.memory(_bytes!, fit: BoxFit.contain),
+                              ),
+                            ),
+                          ),
+          ),
+        ],
+      ),
       bottomNavigationBar: _bytes == null
           ? null
           : Container(

@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme/app_theme.dart';
 import '../documents/models/aura_document.dart';
 import '../documents/providers/documents_provider.dart';
+import '../finance/providers/finance_provider.dart';
 import '../scanner/scan_review_screen.dart';
 import '../scanner/services/scanner_engine.dart';
 
@@ -40,75 +41,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  void _openAssistantSheet() {
-    final colors = context.auraColors;
-    final textTheme = Theme.of(context).textTheme;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: colors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.auto_awesome_rounded, color: colors.accent),
-                  const SizedBox(width: 10),
-                  Text('AURA Assistant', style: textTheme.titleLarge),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Tu asistente documental y financiero responderá preguntas sobre tus facturas y archivos con fuentes verificables y control total de privacidad.',
-                style: textTheme.bodyMedium?.copyWith(
-                  color: colors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: colors.background,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: colors.border),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.shield_outlined,
-                        size: 18, color: colors.success),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Ningún documento se envía a servicios externos sin tu autorización expresa. Motor OCR local en Sprint 3.',
-                        style: textTheme.labelMedium,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Entendido'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
     final documents = ref.watch(documentsProvider);
+    final transactions = ref.watch(financeProvider);
+    final monthFinance =
+        computeFinanceSummary(transactions, FinancePeriod.month);
     final recentDocs = documents.take(4).toList();
     final totalStorage = formatTotalStorage(documents);
 
@@ -117,7 +57,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: ListView(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           children: [
-            // Cabecera de marca con ícono oficial + acceso visible a AURA AI
+            // Cabecera de marca con ícono oficial + acceso directo a AURA AI
             Row(
               children: [
                 ClipRRect(
@@ -172,7 +112,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
                 const Spacer(),
                 InkWell(
-                  onTap: _openAssistantSheet,
+                  onTap: () => context.push('/assistant'),
                   borderRadius: BorderRadius.circular(20),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -261,7 +201,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 context.go('/documents');
               },
               decoration: InputDecoration(
-                hintText: 'Buscar por nombre, tipo, fecha o texto...',
+                hintText: 'Buscar por nombre, tipo, fecha o texto OCR...',
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: IconButton(
                   tooltip: 'Ir a búsqueda',
@@ -377,7 +317,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 16),
 
-            // 4 Módulos rápidos (texto ajustado sin recortes)
+            // 4 Módulos rápidos
             GridView.count(
               crossAxisCount: 2,
               shrinkWrap: true,
@@ -414,76 +354,88 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Resumen financiero compacto + estado de almacenamiento local
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: colors.surface,
+            // Resumen financiero compacto conectado a datos reales + almacenamiento
+            Material(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                onTap: () => context.go('/finance'),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: colors.border),
-              ),
-              child: Column(
-                children: [
-                  Row(
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Column(
                     children: [
-                      Expanded(
-                        child: _MiniMetric(
-                          label: 'Gastos mes',
-                          value: 'S/ 0.00',
-                          valueColor: colors.textPrimary,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _MiniMetric(
+                              label: 'Gastos mes',
+                              value:
+                                  'S/ ${monthFinance.totalExpenses.toStringAsFixed(2)}',
+                              valueColor: colors.textPrimary,
+                            ),
+                          ),
+                          Container(
+                            width: 1,
+                            height: 28,
+                            color: colors.border,
+                          ),
+                          Expanded(
+                            child: _MiniMetric(
+                              label: 'Ingresos',
+                              value:
+                                  'S/ ${monthFinance.totalIncome.toStringAsFixed(2)}',
+                              valueColor: colors.success,
+                            ),
+                          ),
+                          Container(
+                            width: 1,
+                            height: 28,
+                            color: colors.border,
+                          ),
+                          Expanded(
+                            child: _MiniMetric(
+                              label: 'Balance',
+                              value:
+                                  'S/ ${monthFinance.balance.toStringAsFixed(2)}',
+                              valueColor: monthFinance.balance >= 0
+                                  ? colors.accent
+                                  : colors.danger,
+                            ),
+                          ),
+                        ],
                       ),
-                      Container(
-                        width: 1,
-                        height: 28,
-                        color: colors.border,
-                      ),
-                      Expanded(
-                        child: _MiniMetric(
-                          label: 'Ingresos',
-                          value: 'S/ 0.00',
-                          valueColor: colors.success,
-                        ),
-                      ),
-                      Container(
-                        width: 1,
-                        height: 28,
-                        color: colors.border,
-                      ),
-                      Expanded(
-                        child: _MiniMetric(
-                          label: 'Balance',
-                          value: 'S/ 0.00',
-                          valueColor: colors.accent,
-                        ),
+                      const SizedBox(height: 12),
+                      const Divider(),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.storage_rounded,
+                            size: 16,
+                            color: colors.textSecondary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Almacenamiento local: $totalStorage utilizados • ${documents.length} ${documents.length == 1 ? 'documento' : 'documentos'}',
+                              style: textTheme.labelMedium,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  const Divider(),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.storage_rounded,
-                        size: 16,
-                        color: colors.textSecondary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Almacenamiento local: $totalStorage utilizados • ${documents.length} ${documents.length == 1 ? 'documento' : 'documentos'}',
-                          style: textTheme.labelMedium,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
             const SizedBox(height: 20),
 
-            // Sección Documentos recientes (conectada a la bóveda real)
+            // Sección Documentos recientes
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -628,8 +580,10 @@ class _MiniMetric extends StatelessWidget {
         const SizedBox(height: 3),
         Text(
           value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: GoogleFonts.robotoMono(
-            fontSize: 13,
+            fontSize: 12,
             fontWeight: FontWeight.w700,
             color: valueColor,
           ),
@@ -652,6 +606,7 @@ class _RecentDocumentTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
+    final hasOcr = document.ocrText.trim().isNotEmpty;
 
     return Material(
       color: colors.surface,
@@ -690,11 +645,37 @@ class _RecentDocumentTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      document.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.titleMedium?.copyWith(fontSize: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            document.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.titleMedium?.copyWith(fontSize: 14),
+                          ),
+                        ),
+                        if (hasOcr)
+                          Container(
+                            margin: const EdgeInsets.only(left: 6),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colors.accent.withAlpha(22),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              'OCR',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                                color: colors.accent,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Text(

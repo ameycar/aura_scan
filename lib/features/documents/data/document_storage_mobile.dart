@@ -58,6 +58,7 @@ class DocumentStorage {
     required int pageCount,
     required Uint8List fileBytes,
     List<Uint8List> sourcePages = const [],
+    String ocrText = '',
   }) async {
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     final appDir = await getApplicationDocumentsDirectory();
@@ -81,6 +82,7 @@ class DocumentStorage {
       pageCount: pageCount,
       sizeBytes: fileBytes.length,
       filePath: file.path,
+      ocrText: ocrText.trim(),
       sourcePagePaths: savedPagePaths,
     );
 
@@ -99,6 +101,7 @@ class DocumentStorage {
     required int pageCount,
     required Uint8List fileBytes,
     List<Uint8List> sourcePages = const [],
+    String? ocrText,
   }) async {
     final appDir = await getApplicationDocumentsDirectory();
     final vaultDir = Directory('${appDir.path}/aura_vault/${existing.id}');
@@ -109,7 +112,6 @@ class DocumentStorage {
     final ext = format.toUpperCase() == 'PDF' ? 'pdf' : 'jpg';
     final newFile = File('${vaultDir.path}/document.$ext');
 
-    // Si el usuario cambió el formato (ej. PDF a JPG), eliminar el archivo anterior
     if (existing.filePath.isNotEmpty && existing.filePath != newFile.path) {
       try {
         final oldFile = File(existing.filePath);
@@ -132,6 +134,7 @@ class DocumentStorage {
       pageCount: pageCount,
       sizeBytes: fileBytes.length,
       filePath: newFile.path,
+      ocrText: ocrText?.trim() ?? existing.ocrText,
       sourcePagePaths: savedPagePaths,
     );
 
@@ -141,6 +144,21 @@ class DocumentStorage {
         .toList();
     await _persistList(prefs, updatedList);
     return updatedDoc;
+  }
+
+  static Future<List<AuraDocument>> updateOcrText(
+    SharedPreferences prefs,
+    AuraDocument doc,
+    String ocrText,
+  ) async {
+    final updated = loadDocumentsSync(prefs).map((item) {
+      if (item.id == doc.id) {
+        return item.copyWith(ocrText: ocrText.trim());
+      }
+      return item;
+    }).toList();
+    await _persistList(prefs, updated);
+    return updated;
   }
 
   static Future<Uint8List?> readDocumentBytes(AuraDocument doc) async {
@@ -162,7 +180,6 @@ class DocumentStorage {
       if (loaded.isNotEmpty) return loaded;
     }
 
-    // Respaldo automático para documentos guardados antes de esta actualización
     final bytes = await readDocumentBytes(doc);
     if (bytes == null) return [];
     if (!doc.isPdf) return [bytes];
@@ -186,9 +203,7 @@ class DocumentStorage {
           await parent.delete(recursive: true);
         }
       }
-    } catch (_) {
-      // Continuar con limpieza de índice local aunque el archivo ya no exista
-    }
+    } catch (_) {}
 
     final updated =
         loadDocumentsSync(prefs).where((item) => item.id != doc.id).toList();

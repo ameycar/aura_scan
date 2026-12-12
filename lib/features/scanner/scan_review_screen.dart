@@ -7,6 +7,11 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
 import '../documents/models/aura_document.dart';
 import '../documents/providers/documents_provider.dart';
+import '../finance/models/finance_transaction.dart';
+import '../finance/providers/finance_provider.dart';
+import '../intelligence/models/extracted_document_data.dart';
+import '../intelligence/services/document_intelligence.dart';
+import '../intelligence/services/ocr_engine.dart';
 import 'services/document_processor.dart';
 import 'services/scanner_engine.dart';
 
@@ -57,14 +62,39 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
     'Otros',
   ];
 
+  static const List<String> _financeCategories = [
+    'Alimentación',
+    'Salud',
+    'Servicios',
+    'Transporte',
+    'Compras',
+    'Trabajo',
+    'Otros',
+  ];
+
   late final List<_EditablePage> _pages;
   late final TextEditingController _titleController;
+  late final TextEditingController _vendorController;
+  late final TextEditingController _amountController;
+
   late String _selectedCategory;
   late ExportFormat _selectedFormat;
   CompressionPreset _selectedCompression = CompressionPreset.standard;
   int _currentIndex = 0;
   bool _isProcessing = false;
   bool _isSaving = false;
+
+  // Estado del motor OCR e Inteligencia Documental
+  bool _isAnalyzingOcr = false;
+  String _ocrText = '';
+  ExtractedDocumentData? _extracted;
+
+  // Confirmación explícita del usuario para Finanzas
+  bool _registerInFinance = false;
+  TransactionType _financeType = TransactionType.expense;
+  String _financeCategory = 'Compras';
+  String _financeCurrency = 'PEN';
+  DateTime _financeDate = DateTime.now();
 
   bool get _isEditing => widget.args.existingDocument != null;
 
@@ -80,6 +110,9 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
         )
         .toList();
 
+    _vendorController = TextEditingController();
+    _amountController = TextEditingController();
+
     final existing = widget.args.existingDocument;
     if (existing != null) {
       _selectedCategory = _categories.contains(existing.category)
@@ -87,6 +120,15 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
           : 'Otros';
       _selectedFormat = existing.isPdf ? ExportFormat.pdf : ExportFormat.jpg;
       _titleController = TextEditingController(text: existing.title);
+      _ocrText = existing.ocrText;
+      if (_ocrText.isNotEmpty) {
+        _applyExtraction(
+          DocumentIntelligence.analyze(
+            _ocrText,
+            fallbackCategory: _selectedCategory,
+          ),
+        );
+      }
     } else {
       _selectedCategory = _categories.contains(widget.args.initialCategory)
           ? widget.args.initialCategory
@@ -101,12 +143,132 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
           : (_selectedCategory == 'Otros' ? 'Documento' : _selectedCategory);
       _titleController = TextEditingController(text: '${prefix}_$stamp');
     }
+
+    if (OcrEngine.supportsLocalOcr && _pages.isNotEmpty && _ocrText.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _runLocalOcr();
+      });
+    }
   }
 
   @override
   void dispose() {
     _titleController.dispose();
+    _vendorController.dispose();
+    _amountController.dispose();
     super.dispose();
+  }
+
+  void _applyExtraction(ExtractedDocumentData data) {
+    _extracted = data;
+    _financeCurrency = data.currency;
+    if (_financeCategories.contains(data.expenseCategory)) {
+      _financeCategory = data.expenseCategory;
+    }
+    if (data.detectedDate != null) {
+      _financeDate = data.detectedDate!;
+    }
+    if (data.vendor != null && data.vendor!.isNotEmpty) {
+      _vendorController.text = data.vendor!;
+    }
+    if (data.totalAmount != null) {
+      _amountController.text = data.totalAmount!.toStringAsFixed(2);
+    }
+  }
+
+  Future<void> _runLocalOcr() async {
+    if (_pages.isEmpty || _isAnalyzingOcr) return;
+    setState(() => _isAnalyzingOcr = true);
+    try {
+      final bytesList = _pages.map((p) => p.processedBytes).toList();
+      final text = await OcrEngine.recognizePages(bytesList);
+      if (!mounted) return;
+      final analysis = DocumentIntelligence.analyze(
+        text,
+        fallbackCategory: _selectedCategory,
+      );
+      setState(() {
+        _ocrText = text;
+        _applyExtraction(analysis);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo analizar el texto OCR: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isAnalyzingOcr = false);
+    }
+  }
+
+  Future<void> _openOcrTextEditor() async {
+    final controller = TextEditingController(text: _ocrText);
+    final edited = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: context.auraColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (context) {
+        final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + bottomInset),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Texto OCR detectado (Local)',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Puedes revisar o corregir el texto; al guardar volveremos a extraer los datos.',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                maxLines: 8,
+                decoration: const InputDecoration(
+                  hintText: 'Texto extraído del documento...',
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Cancelar'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.pop(context, controller.text),
+                      child: const Text('Re-analizar'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    controller.dispose();
+
+    if (edited == null || !mounted) return;
+    final analysis = DocumentIntelligence.analyze(
+      edited,
+      fallbackCategory: _selectedCategory,
+    );
+    setState(() {
+      _ocrText = edited.trim();
+      _applyExtraction(analysis);
+    });
   }
 
   Future<void> _applyFilterToCurrent(ScanFilter filter) async {
@@ -165,6 +327,9 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
         }
         _currentIndex = _pages.length - 1;
       });
+      if (OcrEngine.supportsLocalOcr) {
+        await _runLocalOcr();
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -202,6 +367,24 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
   Future<void> _saveDocument({required bool shareAfter}) async {
     if (_pages.isEmpty || _isSaving) return;
+
+    double? confirmedAmount;
+    if (_registerInFinance) {
+      confirmedAmount = double.tryParse(
+        _amountController.text.trim().replaceAll(',', '.'),
+      );
+      if (confirmedAmount == null || confirmedAmount <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Ingresa un monto válido para registrar el movimiento en Finanzas.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
+
     setState(() => _isSaving = true);
 
     try {
@@ -232,6 +415,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                 pageCount: pageCount,
                 fileBytes: exportBytes,
                 sourcePages: processedList,
+                ocrText: _ocrText,
               )
           : await ref.read(documentsProvider.notifier).saveNewDocument(
                 title: title,
@@ -240,7 +424,24 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                 pageCount: pageCount,
                 fileBytes: exportBytes,
                 sourcePages: processedList,
+                ocrText: _ocrText,
               );
+
+      if (_registerInFinance && confirmedAmount != null) {
+        await ref.read(financeProvider.notifier).addTransaction(
+              title: _vendorController.text.trim().isNotEmpty
+                  ? _vendorController.text.trim()
+                  : savedDoc.title,
+              amount: confirmedAmount,
+              type: _financeType,
+              category: _financeCategory,
+              currency: _financeCurrency,
+              date: _financeDate,
+              vendor: _vendorController.text.trim(),
+              documentId: savedDoc.id,
+              notes: 'Confirmado desde ${savedDoc.title}',
+            );
+      }
 
       if (!mounted) return;
 
@@ -266,10 +467,11 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
       }
 
       if (!mounted) return;
+      final finSuffix = _registerInFinance ? ' + registrado en Finanzas' : '';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '${_isEditing ? 'Actualizado' : 'Guardado'}: ${savedDoc.title} (${savedDoc.formattedSize})',
+            '${_isEditing ? 'Actualizado' : 'Guardado'}: ${savedDoc.title} (${savedDoc.formattedSize})$finSuffix',
           ),
         ),
       );
@@ -302,6 +504,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
     }
 
     final currentPage = _pages[_currentIndex];
+    final extracted = _extracted;
 
     return Scaffold(
       appBar: AppBar(
@@ -325,7 +528,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
         children: [
           // Vista previa principal de la página actual
           Expanded(
-            flex: 5,
+            flex: 4,
             child: Container(
               width: double.infinity,
               margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -363,7 +566,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                         ),
                       ),
                     ),
-                  // Controles rápidos sobre la hoja (rotar, mover orden, eliminar)
                   Positioned(
                     right: 10,
                     bottom: 10,
@@ -412,7 +614,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: SizedBox(
-                height: 58,
+                height: 54,
                 child: ListView.separated(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   scrollDirection: Axis.horizontal,
@@ -423,7 +625,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                     return GestureDetector(
                       onTap: () => setState(() => _currentIndex = index),
                       child: Container(
-                        width: 48,
+                        width: 46,
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
@@ -531,11 +733,11 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
           ),
           const Divider(),
 
-          // Panel inferior desplazable con filtros y opciones completas de edición
+          // Panel inferior desplazable con filtros, IA local y opciones completas
           Expanded(
             flex: 5,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
               children: [
                 Text('Filtro de imagen', style: textTheme.labelMedium),
                 const SizedBox(height: 6),
@@ -568,6 +770,266 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                     },
                   ),
                 ),
+                const SizedBox(height: 12),
+
+                // Tarjeta de Inteligencia Documental Local (OCR + Finanzas con confirmación)
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: (extracted != null && extracted.needsReview)
+                          ? colors.warning.withAlpha(150)
+                          : colors.border,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 18,
+                            color: colors.accent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Inteligencia AURA (OCR local)',
+                              style: textTheme.titleMedium?.copyWith(fontSize: 14),
+                            ),
+                          ),
+                          if (_isAnalyzingOcr)
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          else if (OcrEngine.supportsLocalOcr)
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                              ),
+                              onPressed: _runLocalOcr,
+                              child: Text(
+                                _ocrText.isEmpty ? 'Leer OCR' : 'Re-leer',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            )
+                          else
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                              ),
+                              onPressed: _openOcrTextEditor,
+                              child: const Text(
+                                'Texto manual',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (_isAnalyzingOcr) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Leyendo texto y detectando campos en este dispositivo...',
+                          style: textTheme.labelMedium,
+                        ),
+                      ] else if (extracted != null && _ocrText.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            _InfoTag(
+                              label: 'Tipo: ${extracted.suggestedCategory}',
+                              color: colors.accent,
+                            ),
+                            _InfoTag(
+                              label: '${extracted.wordCount} palabras',
+                              color: colors.success,
+                            ),
+                            if (extracted.formattedAmount != null)
+                              _InfoTag(
+                                label: 'Monto: ${extracted.formattedAmount}',
+                                color: extracted.needsReview
+                                    ? colors.warning
+                                    : colors.success,
+                              ),
+                            if (extracted.taxId != null)
+                              _InfoTag(
+                                label: 'ID: ${extracted.taxId}',
+                                color: colors.textSecondary,
+                              ),
+                            if (extracted.formattedDate != null)
+                              _InfoTag(
+                                label: extracted.formattedDate!,
+                                color: colors.textSecondary,
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _selectedCategory = extracted.suggestedCategory;
+                                  _titleController.text = extracted.suggestedTitle;
+                                });
+                              },
+                              icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                              label: const Text(
+                                'Aplicar nombre y carpeta',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            const Spacer(),
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                              ),
+                              onPressed: _openOcrTextEditor,
+                              child: const Text(
+                                'Ver texto',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          OcrEngine.supportsLocalOcr
+                              ? 'Toca "Leer OCR" para indexar el texto y detectar datos de facturas.'
+                              : 'En vista previa web puedes pegar texto con "Texto manual" para probar el extractor.',
+                          style: textTheme.labelMedium,
+                        ),
+                      ],
+                      const Divider(height: 18),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        value: _registerInFinance,
+                        onChanged: (v) => setState(() => _registerInFinance = v),
+                        title: Text(
+                          'Registrar en Finanzas (con tu confirmación)',
+                          style: textTheme.titleMedium?.copyWith(fontSize: 13),
+                        ),
+                        subtitle: Text(
+                          'Verifica emisor y monto antes de guardar.',
+                          style: textTheme.labelMedium,
+                        ),
+                      ),
+                      if (_registerInFinance) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Text('Gasto'),
+                                selected: _financeType == TransactionType.expense,
+                                onSelected: (_) => setState(
+                                  () => _financeType = TransactionType.expense,
+                                ),
+                                selectedColor: colors.accent,
+                                backgroundColor: colors.background,
+                                labelStyle: TextStyle(
+                                  color: _financeType == TransactionType.expense
+                                      ? colors.onAccent
+                                      : colors.textPrimary,
+                                  fontSize: 12,
+                                ),
+                                showCheckmark: false,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Text('Ingreso'),
+                                selected: _financeType == TransactionType.income,
+                                onSelected: (_) => setState(
+                                  () => _financeType = TransactionType.income,
+                                ),
+                                selectedColor: colors.success,
+                                backgroundColor: colors.background,
+                                labelStyle: TextStyle(
+                                  color: _financeType == TransactionType.income
+                                      ? Colors.white
+                                      : colors.textPrimary,
+                                  fontSize: 12,
+                                ),
+                                showCheckmark: false,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _vendorController,
+                          decoration: const InputDecoration(
+                            labelText: 'Emisor / Concepto',
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _amountController,
+                                keyboardType: const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                decoration: InputDecoration(
+                                  labelText: 'Monto ($_financeCurrency)',
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                initialValue: _financeCategory,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Categoría',
+                                  isDense: true,
+                                ),
+                                items: _financeCategories
+                                    .map(
+                                      (c) => DropdownMenuItem(
+                                        value: c,
+                                        child: Text(
+                                          c,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (value) {
+                                  if (value != null) {
+                                    setState(() => _financeCategory = value);
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+
                 const SizedBox(height: 12),
                 TextField(
                   controller: _titleController,
@@ -657,6 +1119,36 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _InfoTag extends StatelessWidget {
+  const _InfoTag({
+    required this.label,
+    required this.color,
+  });
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withAlpha(24),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withAlpha(80)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
       ),
     );
   }

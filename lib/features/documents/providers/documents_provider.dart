@@ -18,6 +18,7 @@ class DocumentsController extends Notifier<List<AuraDocument>> {
     required int pageCount,
     required Uint8List fileBytes,
     List<Uint8List> sourcePages = const [],
+    String ocrText = '',
   }) async {
     final prefs = ref.read(sharedPreferencesProvider);
     final created = await DocumentStorage.saveDocument(
@@ -28,6 +29,7 @@ class DocumentsController extends Notifier<List<AuraDocument>> {
       pageCount: pageCount,
       fileBytes: fileBytes,
       sourcePages: sourcePages,
+      ocrText: ocrText,
     );
     state = [created, ...state];
     return created;
@@ -41,6 +43,7 @@ class DocumentsController extends Notifier<List<AuraDocument>> {
     required int pageCount,
     required Uint8List fileBytes,
     List<Uint8List> sourcePages = const [],
+    String? ocrText,
   }) async {
     final prefs = ref.read(sharedPreferencesProvider);
     final updated = await DocumentStorage.updateDocument(
@@ -52,12 +55,18 @@ class DocumentsController extends Notifier<List<AuraDocument>> {
       pageCount: pageCount,
       fileBytes: fileBytes,
       sourcePages: sourcePages,
+      ocrText: ocrText,
     );
     state = [
       for (final item in state)
         if (item.id == updated.id) updated else item,
     ];
     return updated;
+  }
+
+  Future<void> updateOcrText(AuraDocument doc, String ocrText) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    state = await DocumentStorage.updateOcrText(prefs, doc, ocrText);
   }
 
   Future<void> deleteDocument(AuraDocument doc) async {
