@@ -9,6 +9,7 @@ import '../../features/finance/finance_screen.dart';
 import '../../features/home/home_screen.dart';
 import '../../features/scanner/scan_review_screen.dart';
 import '../../features/scanner/scanner_screen.dart';
+import '../../features/security/vault_lock_gate.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../shared/widgets/aura_scaffold_shell.dart';
 
@@ -21,7 +22,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
-          return AuraScaffoldShell(navigationShell: navigationShell);
+          return VaultLockGate(
+            child: AuraScaffoldShell(navigationShell: navigationShell),
+          );
         },
         branches: [
           StatefulShellBranch(

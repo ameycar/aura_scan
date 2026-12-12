@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
 import '../documents/providers/documents_provider.dart';
+import '../settings/providers/preferences_provider.dart';
 import 'models/finance_transaction.dart';
 import 'providers/finance_provider.dart';
 
@@ -32,6 +33,46 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
   int _selectedPeriod = 0;
 
   FinancePeriod get _currentPeriod => FinancePeriod.values[_selectedPeriod];
+
+  Future<void> _pickCurrency() async {
+    final prefs = ref.read(preferencesProvider);
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: context.auraColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 12),
+            Text(
+              'Moneda principal',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            for (final item in const [
+              ('PEN', 'Sol peruano — S/'),
+              ('USD', 'Dólar estadounidense — US\$'),
+              ('EUR', 'Euro — €'),
+            ])
+              ListTile(
+                title: Text(item.$2),
+                trailing: prefs.currency == item.$1
+                    ? Icon(Icons.check_rounded, color: context.auraColors.accent)
+                    : null,
+                onTap: () => Navigator.pop(context, item.$1),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (selected != null) {
+      await ref.read(preferencesProvider.notifier).setCurrency(selected);
+    }
+  }
 
   Future<void> _exportCsv(List<FinanceTransaction> items) async {
     if (items.isEmpty) {
@@ -65,6 +106,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
   }
 
   Future<void> _openNewTransactionModal() async {
+    final prefs = ref.read(preferencesProvider);
     final titleCtrl = TextEditingController();
     final amountCtrl = TextEditingController();
     final vendorCtrl = TextEditingController();
@@ -149,8 +191,8 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          decoration: const InputDecoration(
-                            labelText: 'Monto (S/)',
+                          decoration: InputDecoration(
+                            labelText: 'Monto (${prefs.currencySymbol})',
                           ),
                         ),
                       ),
@@ -207,6 +249,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                             amount: amount,
                             type: selectedType,
                             category: selectedCat,
+                            currency: prefs.currency,
                             vendor: vendorCtrl.text.trim(),
                           );
                       if (!modalContext.mounted) return;
@@ -232,6 +275,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
   Widget build(BuildContext context) {
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
+    final prefs = ref.watch(preferencesProvider);
     final allTransactions = ref.watch(financeProvider);
     final allDocs = ref.watch(documentsProvider);
     final summary = computeFinanceSummary(allTransactions, _currentPeriod);
@@ -248,22 +292,26 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 16),
             child: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: colors.border),
-                ),
-                child: Text(
-                  'PEN',
-                  style: GoogleFonts.robotoMono(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: colors.textPrimary,
+              child: InkWell(
+                onTap: _pickCurrency,
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Text(
+                    prefs.currency,
+                    style: GoogleFonts.robotoMono(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textPrimary,
+                    ),
                   ),
                 ),
               ),
@@ -274,7 +322,6 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
         children: [
-          // Selector de periodo
           Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
@@ -312,8 +359,6 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
             ),
           ),
           const SizedBox(height: 16),
-
-          // Tarjeta principal de resumen financiero real
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
@@ -330,7 +375,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'S/ ${summary.totalExpenses.toStringAsFixed(2)}',
+                  prefs.formatAmount(summary.totalExpenses),
                   style: GoogleFonts.robotoMono(
                     fontSize: 30,
                     fontWeight: FontWeight.w700,
@@ -347,7 +392,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                           Text('Ingresos', style: textTheme.labelMedium),
                           const SizedBox(height: 2),
                           Text(
-                            'S/ ${summary.totalIncome.toStringAsFixed(2)}',
+                            prefs.formatAmount(summary.totalIncome),
                             style: GoogleFonts.robotoMono(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
@@ -364,7 +409,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                           Text('Balance', style: textTheme.labelMedium),
                           const SizedBox(height: 2),
                           Text(
-                            'S/ ${summary.balance.toStringAsFixed(2)}',
+                            prefs.formatAmount(summary.balance),
                             style: GoogleFonts.robotoMono(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
@@ -399,8 +444,6 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
             ),
           ),
           const SizedBox(height: 14),
-
-          // Acciones rápidas: Registrar + Exportar CSV
           Row(
             children: [
               Expanded(
@@ -428,8 +471,6 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
               ),
             ],
           ),
-
-          // Desglose por categoría
           if (summary.categoryExpenses.isNotEmpty) ...[
             const SizedBox(height: 20),
             Text('Gastos por categoría', style: textTheme.titleMedium),
@@ -458,7 +499,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                               style: textTheme.bodyMedium?.copyWith(fontSize: 13),
                             ),
                             Text(
-                              'S/ ${entry.value.toStringAsFixed(2)} (${(ratio * 100).toStringAsFixed(0)}%)',
+                              '${prefs.formatAmount(entry.value)} (${(ratio * 100).toStringAsFixed(0)}%)',
                               style: GoogleFonts.robotoMono(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -484,8 +525,6 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
               ),
             ),
           ],
-
-          // Lista de movimientos
           const SizedBox(height: 20),
           Text(
             'Movimientos (${summary.filteredTransactions.length})',

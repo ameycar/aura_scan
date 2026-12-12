@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../documents/providers/documents_provider.dart';
 import '../finance/providers/finance_provider.dart';
+import '../settings/providers/preferences_provider.dart';
 import 'services/aura_assistant_engine.dart';
 
 class AssistantScreen extends ConsumerStatefulWidget {
@@ -44,6 +45,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
 
     final docs = ref.read(documentsProvider);
     final txs = ref.read(financeProvider);
+    final prefs = ref.read(preferencesProvider);
 
     final userMsg = AssistantMessage(
       isUser: true,
@@ -55,6 +57,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       query: clean,
       documents: docs,
       transactions: txs,
+      currencySymbol: prefs.currencySymbol,
     );
 
     setState(() {
@@ -119,7 +122,6 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       ),
       body: Column(
         children: [
-          // Sugerencias rápidas
           SizedBox(
             height: 44,
             child: ListView.separated(
@@ -143,8 +145,6 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
             ),
           ),
           const Divider(),
-
-          // Historial de mensajes
           Expanded(
             child: ListView.separated(
               controller: _scrollController,
@@ -239,8 +239,6 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
               },
             ),
           ),
-
-          // Barra de entrada
           Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
             decoration: BoxDecoration(

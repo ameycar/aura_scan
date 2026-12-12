@@ -79,6 +79,18 @@ class FinanceController extends Notifier<List<FinanceTransaction>> {
     return tx;
   }
 
+  Future<int> restoreTransactions(List<FinanceTransaction> incoming) async {
+    final existingIds = state.map((t) => t.id).toSet();
+    final toAdd = incoming.where((t) => !existingIds.contains(t.id)).toList();
+    if (toAdd.isEmpty) return 0;
+
+    final updated = [...toAdd, ...state]
+      ..sort((a, b) => b.date.compareTo(a.date));
+    state = updated;
+    await _persist(updated);
+    return toAdd.length;
+  }
+
   Future<void> deleteTransaction(String id) async {
     final updated = state.where((tx) => tx.id != id).toList();
     state = updated;

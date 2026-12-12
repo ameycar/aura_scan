@@ -2,13 +2,364 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
+import '../documents/providers/documents_provider.dart';
+import '../finance/providers/finance_provider.dart';
+import 'providers/preferences_provider.dart';
+import 'services/backup_service.dart';
 
-class SettingsScreen extends ConsumerWidget {
+class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  bool _busyBackup = false;
+
+  Future<void> _selectExecutiveGold() async {
+    final prefs = ref.read(preferencesProvider);
+    if (prefs.isAuraPlusUnlocked) {
+      await ref
+          .read(themeControllerProvider.notifier)
+          .setTheme(AuraThemeMode.executiveGold);
+      return;
+    }
+
+    final colors = context.auraColors;
+    final textTheme = Theme.of(context).textTheme;
+    final activate = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: colors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (modalContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.workspace_premium_rounded,
+                    color: AppColors.goldAccent,
+                    size: 26,
+                  ),
+                  const SizedBox(width: 10),
+                  Text('AURA PLUS', style: textTheme.titleLarge),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Desbloquea el tema Executive Gold (Obsidiana y oro champán) junto con herramientas avanzadas de respaldo y exportación.',
+                style: textTheme.bodyMedium?.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.goldAccent,
+                  foregroundColor: const Color(0xFF080C14),
+                ),
+                onPressed: () => Navigator.pop(modalContext, true),
+                child: const Text('Activar vista previa AURA PLUS (Gratis)'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(modalContext, false),
+                child: const Text('Ahora no'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (activate != true || !mounted) return;
+    await ref.read(preferencesProvider.notifier).setAuraPlusUnlocked(true);
+    await ref
+        .read(themeControllerProvider.notifier)
+        .setTheme(AuraThemeMode.executiveGold);
+  }
+
+  Future<void> _configureVaultPin() async {
+    final prefs = ref.read(preferencesProvider);
+    final pinCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          prefs.isVaultLockEnabled ? 'Administrar PIN de Bóveda' : 'Activar PIN de Bóveda',
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Protege tus documentos y finanzas con un PIN local de 4 dígitos.',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: pinCtrl,
+              keyboardType: TextInputType.number,
+              obscureText: true,
+              maxLength: 4,
+              decoration: const InputDecoration(
+                labelText: 'Nuevo PIN (4 dígitos)',
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: confirmCtrl,
+              keyboardType: TextInputType.number,
+              obscureText: true,
+              maxLength: 4,
+              decoration: const InputDecoration(
+                labelText: 'Confirmar PIN',
+                counterText: '',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (prefs.isVaultLockEnabled)
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 'REMOVE'),
+              child: Text(
+                'Desactivar',
+                style: TextStyle(color: context.auraColors.danger),
+              ),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final p1 = pinCtrl.text.trim();
+              final p2 = confirmCtrl.text.trim();
+              if (!RegExp(r'^\d{4}$').hasMatch(p1)) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('El PIN debe tener exactamente 4 números.'),
+                  ),
+                );
+                return;
+              }
+              if (p1 != p2) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Los PIN no coinciden.')),
+                );
+                return;
+              }
+              Navigator.pop(dialogContext, p1);
+            },
+            child: const Text('Guardar PIN'),
+          ),
+        ],
+      ),
+    );
+
+    pinCtrl.dispose();
+    confirmCtrl.dispose();
+
+    if (result == null || !mounted) return;
+    if (result == 'REMOVE') {
+      await ref.read(preferencesProvider.notifier).clearVaultPin();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Bloqueo de bóveda desactivado.')),
+      );
+    } else {
+      await ref.read(preferencesProvider.notifier).setVaultPin(result);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('PIN de bóveda activado. Puedes probarlo con "Bloquear ahora".'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _selectCurrency() async {
+    final prefs = ref.read(preferencesProvider);
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: context.auraColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (modalContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 12),
+            Text(
+              'Moneda principal',
+              style: Theme.of(modalContext).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            for (final item in const [
+              ('PEN', 'Español • Sol peruano (S/)'),
+              ('USD', 'Español • Dólar estadounidense (US\$)'),
+              ('EUR', 'Español • Euro (€)'),
+            ])
+              ListTile(
+                title: Text(item.$2),
+                trailing: prefs.currency == item.$1
+                    ? Icon(Icons.check_rounded, color: context.auraColors.accent)
+                    : null,
+                onTap: () => Navigator.pop(modalContext, item.$1),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+
+    if (selected != null) {
+      await ref.read(preferencesProvider.notifier).setCurrency(selected);
+    }
+  }
+
+  Future<void> _exportBackup() async {
+    if (_busyBackup) return;
+    final docs = ref.read(documentsProvider);
+    final txs = ref.read(financeProvider);
+    final prefs = ref.read(preferencesProvider);
+
+    if (docs.isEmpty && txs.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No tienes documentos ni movimientos para respaldar todavía.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _busyBackup = true);
+    try {
+      await BackupService.exportAndShare(
+        documents: docs,
+        transactions: txs,
+        preferences: prefs,
+      );
+      await ref.read(preferencesProvider.notifier).markBackupCompleted();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Respaldo listo. Guárdalo en tu Google Drive personal o en un lugar seguro.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error al crear respaldo: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _busyBackup = false);
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    if (_busyBackup) return;
+    setState(() => _busyBackup = true);
+    try {
+      final parsed = await BackupService.pickAndParseBackup();
+      if (parsed == null || !mounted) return;
+
+      final addedDocs = await ref
+          .read(documentsProvider.notifier)
+          .restoreDocuments(parsed.documents);
+      final addedTxs = await ref
+          .read(financeProvider.notifier)
+          .restoreTransactions(parsed.transactions);
+
+      if (parsed.currency != null) {
+        await ref
+            .read(preferencesProvider.notifier)
+            .setCurrency(parsed.currency!);
+      }
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Restauración completada: +$addedDocs documentos y +$addedTxs movimientos.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo restaurar el respaldo: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _busyBackup = false);
+    }
+  }
+
+  void _showPrivacyPolicy() {
+    final colors = context.auraColors;
+    final textTheme = Theme.of(context).textTheme;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: colors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (modalContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.shield_outlined, color: colors.success),
+                  const SizedBox(width: 10),
+                  Text('Privacidad y almacenamiento', style: textTheme.titleLarge),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '• Escaneo, recorte, OCR e interpretación de facturas se ejecutan 100 % en este dispositivo.\n'
+                '• Ningún documento ni dato financiero se envía automáticamente a servidores externos.\n'
+                '• Si activas el respaldo opcional, tú eliges cuándo guardar tu archivo .aurabackup en tu propio Google Drive o PC.\n'
+                '• Los permisos de cámara y galería solo se utilizan cuando tú inicias una captura o importación.',
+                style: textTheme.bodyMedium?.copyWith(
+                  color: colors.textSecondary,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(modalContext),
+                child: const Text('Entendido'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final currentMode = ref.watch(themeControllerProvider);
+    final prefs = ref.watch(preferencesProvider);
+    final docs = ref.watch(documentsProvider);
+    final txs = ref.watch(financeProvider);
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
 
@@ -56,16 +407,15 @@ class SettingsScreen extends ConsumerWidget {
             subtitle: 'Obsidiana y oro champán minimalista',
             previewBackground: AppColors.goldBackground,
             previewAccent: AppColors.goldAccent,
-            badgeText: 'AURA PLUS',
+            badgeText: prefs.isAuraPlusUnlocked ? 'PLUS ACTIVO' : 'AURA PLUS',
             isGoldBadge: true,
             isSelected: currentMode == AuraThemeMode.executiveGold,
-            onTap: () => ref
-                .read(themeControllerProvider.notifier)
-                .setTheme(AuraThemeMode.executiveGold),
+            onTap: _selectExecutiveGold,
           ),
+
           const SizedBox(height: 24),
           Text(
-            'PRIVACIDAD Y PREFERENCIAS',
+            'SEGURIDAD DE BÓVEDA',
             style: textTheme.labelMedium?.copyWith(
               letterSpacing: 0.8,
               fontWeight: FontWeight.w600,
@@ -81,30 +431,146 @@ class SettingsScreen extends ConsumerWidget {
             child: Column(
               children: [
                 ListTile(
-                  leading: Icon(Icons.lock_outline_rounded, color: colors.accent),
-                  title: const Text('Bóveda biométrica'),
-                  subtitle: const Text('Huella o Face ID (Sprint 3)'),
+                  leading: Icon(
+                    prefs.isVaultLockEnabled
+                        ? Icons.lock_rounded
+                        : Icons.lock_open_rounded,
+                    color: prefs.isVaultLockEnabled
+                        ? colors.success
+                        : colors.accent,
+                  ),
+                  title: const Text('Bloqueo de Bóveda (PIN)'),
+                  subtitle: Text(
+                    prefs.isVaultLockEnabled
+                        ? 'Activo (4 dígitos) • Toca para cambiar o desactivar'
+                        : 'Desactivado • Protege tus archivos al abrir la app',
+                  ),
                   trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () {},
+                  onTap: _configureVaultPin,
+                ),
+                if (prefs.isVaultLockEnabled) ...[
+                  const Divider(),
+                  ListTile(
+                    leading: Icon(
+                      Icons.phonelink_lock_rounded,
+                      color: colors.accent,
+                    ),
+                    title: const Text('Bloquear bóveda ahora'),
+                    subtitle: const Text('Solicitar PIN inmediatamente'),
+                    onTap: () => ref.read(vaultLockProvider.notifier).lock(),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
+          Text(
+            'ALMACENAMIENTO Y RESPALDO (LOCAL / NUBE)',
+            style: textTheme.labelMedium?.copyWith(
+              letterSpacing: 0.8,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: colors.border),
+            ),
+            child: Column(
+              children: [
+                SwitchListTile(
+                  secondary: Icon(
+                    prefs.cloudSyncEnabled
+                        ? Icons.cloud_done_outlined
+                        : Icons.cloud_off_rounded,
+                    color: prefs.cloudSyncEnabled
+                        ? colors.accent
+                        : colors.success,
+                  ),
+                  title: const Text('Respaldo en Nube (Opcional)'),
+                  subtitle: Text(
+                    prefs.cloudSyncEnabled
+                        ? 'Local + exportación manual a tu Google Drive personal'
+                        : 'Modo 100 % Local • Ningún archivo sale del dispositivo',
+                  ),
+                  value: prefs.cloudSyncEnabled,
+                  onChanged: (value) => ref
+                      .read(preferencesProvider.notifier)
+                      .setCloudSyncEnabled(value),
                 ),
                 const Divider(),
                 ListTile(
-                  leading: Icon(Icons.public_rounded, color: colors.accent),
-                  title: const Text('Idioma y moneda'),
-                  subtitle: const Text('Español • PEN (S/)'),
+                  leading: _busyBackup
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(Icons.backup_outlined, color: colors.accent),
+                  title: const Text('Exportar respaldo completo'),
+                  subtitle: Text(
+                    prefs.formattedLastBackup != null
+                        ? 'Último: ${prefs.formattedLastBackup} • ${docs.length} docs, ${txs.length} mov.'
+                        : '${docs.length} docs (${formatTotalStorage(docs)}) y ${txs.length} mov. hacia Google Drive o Archivo',
+                  ),
                   trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () {},
+                  onTap: _busyBackup ? null : _exportBackup,
                 ),
                 const Divider(),
                 ListTile(
-                  leading: Icon(Icons.cloud_off_rounded, color: colors.success),
-                  title: const Text('Modo 100 % Local'),
-                  subtitle: const Text('Tus documentos no salen del dispositivo'),
-                  onTap: () {},
+                  leading: Icon(Icons.restore_rounded, color: colors.accent),
+                  title: const Text('Restaurar desde respaldo'),
+                  subtitle: const Text(
+                    'Recupera documentos y finanzas desde un archivo .aurabackup',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _busyBackup ? null : _restoreBackup,
                 ),
               ],
             ),
           ),
+
+          const SizedBox(height: 24),
+          Text(
+            'PREFERENCIAS Y PRIVACIDAD',
+            style: textTheme.labelMedium?.copyWith(
+              letterSpacing: 0.8,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: colors.border),
+            ),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: Icon(Icons.public_rounded, color: colors.accent),
+                  title: const Text('Idioma y moneda'),
+                  subtitle: Text('Español • ${prefs.currencyLabel}'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _selectCurrency,
+                ),
+                const Divider(),
+                ListTile(
+                  leading: Icon(Icons.shield_outlined, color: colors.success),
+                  title: const Text('Política de privacidad y permisos'),
+                  subtitle: const Text(
+                    'Procesamiento local transparente y control total de tus datos',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _showPrivacyPolicy,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
         ],
       ),
     );

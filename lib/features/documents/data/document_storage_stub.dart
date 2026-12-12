@@ -68,6 +68,44 @@ class DocumentStorage {
     return doc;
   }
 
+  static Future<AuraDocument?> restoreDocument({
+    required SharedPreferences prefs,
+    required AuraDocument document,
+    required Uint8List fileBytes,
+    List<Uint8List> sourcePages = const [],
+  }) async {
+    final current = loadDocumentsSync(prefs);
+    if (current.any((d) => d.id == document.id)) {
+      return null;
+    }
+
+    _webMemoryFiles[document.id] = fileBytes;
+    if (sourcePages.isNotEmpty) {
+      _webMemoryPages[document.id] = List<Uint8List>.from(sourcePages);
+    }
+
+    final restored = AuraDocument(
+      id: document.id,
+      title: document.title,
+      category: document.category,
+      format: document.format,
+      createdAt: document.createdAt,
+      pageCount: document.pageCount,
+      sizeBytes: fileBytes.length,
+      filePath: 'memory://${document.id}',
+      ocrText: document.ocrText,
+      sourcePagePaths: List.generate(
+        sourcePages.length,
+        (i) => 'memory://${document.id}/page_$i',
+      ),
+    );
+
+    final updated = [restored, ...current]
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    await _persistList(prefs, updated);
+    return restored;
+  }
+
   static Future<AuraDocument> updateDocument({
     required SharedPreferences prefs,
     required AuraDocument existing,

@@ -8,6 +8,7 @@ import '../documents/providers/documents_provider.dart';
 import '../finance/providers/finance_provider.dart';
 import '../scanner/scan_review_screen.dart';
 import '../scanner/services/scanner_engine.dart';
+import '../settings/providers/preferences_provider.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -45,6 +46,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
+    final prefs = ref.watch(preferencesProvider);
     final documents = ref.watch(documentsProvider);
     final transactions = ref.watch(financeProvider);
     final monthFinance =
@@ -57,7 +59,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: ListView(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           children: [
-            // Cabecera de marca con ícono oficial + acceso directo a AURA AI
             Row(
               children: [
                 ClipRRect(
@@ -145,32 +146,38 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: colors.border),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.shield_outlined,
-                        size: 14,
-                        color: colors.success,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'Local',
-                        style: textTheme.labelMedium?.copyWith(
-                          color: colors.textPrimary,
+                InkWell(
+                  onTap: () => context.go('/settings'),
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: colors.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          prefs.cloudSyncEnabled
+                              ? Icons.cloud_done_outlined
+                              : Icons.shield_outlined,
+                          size: 14,
+                          color: colors.success,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 4),
+                        Text(
+                          prefs.cloudSyncEnabled ? 'Respaldo' : 'Local',
+                          style: textTheme.labelMedium?.copyWith(
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -190,7 +197,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Buscador global rápido (nombre, tipo, fecha, contenido OCR)
             TextField(
               controller: _searchController,
               textInputAction: TextInputAction.search,
@@ -217,7 +223,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 16),
 
-            // CTA Principal + Acceso rápido a Importar
             Row(
               children: [
                 Expanded(
@@ -317,7 +322,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 16),
 
-            // 4 Módulos rápidos
             GridView.count(
               crossAxisCount: 2,
               shrinkWrap: true,
@@ -354,7 +358,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Resumen financiero compacto conectado a datos reales + almacenamiento
             Material(
               color: colors.surface,
               borderRadius: BorderRadius.circular(12),
@@ -374,8 +377,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           Expanded(
                             child: _MiniMetric(
                               label: 'Gastos mes',
-                              value:
-                                  'S/ ${monthFinance.totalExpenses.toStringAsFixed(2)}',
+                              value: prefs.formatAmount(
+                                monthFinance.totalExpenses,
+                              ),
                               valueColor: colors.textPrimary,
                             ),
                           ),
@@ -387,8 +391,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           Expanded(
                             child: _MiniMetric(
                               label: 'Ingresos',
-                              value:
-                                  'S/ ${monthFinance.totalIncome.toStringAsFixed(2)}',
+                              value: prefs.formatAmount(
+                                monthFinance.totalIncome,
+                              ),
                               valueColor: colors.success,
                             ),
                           ),
@@ -400,8 +405,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           Expanded(
                             child: _MiniMetric(
                               label: 'Balance',
-                              value:
-                                  'S/ ${monthFinance.balance.toStringAsFixed(2)}',
+                              value: prefs.formatAmount(monthFinance.balance),
                               valueColor: monthFinance.balance >= 0
                                   ? colors.accent
                                   : colors.danger,
@@ -435,7 +439,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 20),
 
-            // Sección Documentos recientes
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [

@@ -29,12 +29,12 @@ class AuraAssistantEngine {
     required String query,
     required List<AuraDocument> documents,
     required List<FinanceTransaction> transactions,
+    String currencySymbol = 'S/',
   }) {
     final clean = query.trim();
     final lower = clean.toLowerCase();
     final now = DateTime.now();
 
-    // 1. Consultas financieras
     if (_matchesAny(lower, [
       'gast',
       'ingres',
@@ -72,14 +72,14 @@ class AuraAssistantEngine {
 
       final buffer = StringBuffer()
         ..writeln('Resumen financiero de este mes (100 % local):')
-        ..writeln('• Gastos: S/ ${summary.totalExpenses.toStringAsFixed(2)}')
-        ..writeln('• Ingresos: S/ ${summary.totalIncome.toStringAsFixed(2)}')
-        ..writeln('• Balance: S/ ${summary.balance.toStringAsFixed(2)}')
+        ..writeln('• Gastos: $currencySymbol ${summary.totalExpenses.toStringAsFixed(2)}')
+        ..writeln('• Ingresos: $currencySymbol ${summary.totalIncome.toStringAsFixed(2)}')
+        ..writeln('• Balance: $currencySymbol ${summary.balance.toStringAsFixed(2)}')
         ..writeln('• Movimientos: ${summary.filteredTransactions.length}');
 
       if (topCategory != null) {
         buffer.writeln(
-          '\nMayor gasto por categoría: ${topCategory.key} (S/ ${topCategory.value.toStringAsFixed(2)}).',
+          '\nMayor gasto por categoría: ${topCategory.key} ($currencySymbol ${topCategory.value.toStringAsFixed(2)}).',
         );
       }
 
@@ -91,7 +91,6 @@ class AuraAssistantEngine {
       );
     }
 
-    // 2. Resumen general de la bóveda
     if (_matchesAny(lower, [
       'resumen',
       'bóveda',
@@ -126,7 +125,6 @@ class AuraAssistantEngine {
       );
     }
 
-    // 3. Búsqueda inteligente en títulos, categorías, fechas y texto OCR
     final stopWords = {
       'busca',
       'buscar',

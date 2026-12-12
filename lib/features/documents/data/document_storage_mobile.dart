@@ -92,6 +92,48 @@ class DocumentStorage {
     return doc;
   }
 
+  static Future<AuraDocument?> restoreDocument({
+    required SharedPreferences prefs,
+    required AuraDocument document,
+    required Uint8List fileBytes,
+    List<Uint8List> sourcePages = const [],
+  }) async {
+    final current = loadDocumentsSync(prefs);
+    if (current.any((d) => d.id == document.id)) {
+      return null;
+    }
+
+    final appDir = await getApplicationDocumentsDirectory();
+    final vaultDir = Directory('${appDir.path}/aura_vault/${document.id}');
+    if (!await vaultDir.exists()) {
+      await vaultDir.create(recursive: true);
+    }
+
+    final ext = document.format.toUpperCase() == 'PDF' ? 'pdf' : 'jpg';
+    final file = File('${vaultDir.path}/document.$ext');
+    await file.writeAsBytes(fileBytes, flush: true);
+
+    final savedPagePaths = await _writeSourcePages(vaultDir, sourcePages);
+
+    final restored = AuraDocument(
+      id: document.id,
+      title: document.title,
+      category: document.category,
+      format: document.format,
+      createdAt: document.createdAt,
+      pageCount: document.pageCount,
+      sizeBytes: fileBytes.length,
+      filePath: file.path,
+      ocrText: document.ocrText,
+      sourcePagePaths: savedPagePaths,
+    );
+
+    final updated = [restored, ...current]
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    await _persistList(prefs, updated);
+    return restored;
+  }
+
   static Future<AuraDocument> updateDocument({
     required SharedPreferences prefs,
     required AuraDocument existing,

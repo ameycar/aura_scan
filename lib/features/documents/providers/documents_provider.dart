@@ -4,6 +4,18 @@ import '../../../core/theme/app_theme.dart';
 import '../data/document_storage.dart';
 import '../models/aura_document.dart';
 
+class RestoredDocumentEntry {
+  const RestoredDocumentEntry({
+    required this.document,
+    required this.fileBytes,
+    this.sourcePages = const [],
+  });
+
+  final AuraDocument document;
+  final Uint8List fileBytes;
+  final List<Uint8List> sourcePages;
+}
+
 class DocumentsController extends Notifier<List<AuraDocument>> {
   @override
   List<AuraDocument> build() {
@@ -33,6 +45,24 @@ class DocumentsController extends Notifier<List<AuraDocument>> {
     );
     state = [created, ...state];
     return created;
+  }
+
+  Future<int> restoreDocuments(List<RestoredDocumentEntry> entries) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    var added = 0;
+    for (final entry in entries) {
+      final restored = await DocumentStorage.restoreDocument(
+        prefs: prefs,
+        document: entry.document,
+        fileBytes: entry.fileBytes,
+        sourcePages: entry.sourcePages,
+      );
+      if (restored != null) {
+        added++;
+      }
+    }
+    state = DocumentStorage.loadDocumentsSync(prefs);
+    return added;
   }
 
   Future<AuraDocument> updateExistingDocument({
