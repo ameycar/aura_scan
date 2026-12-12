@@ -25,14 +25,12 @@ class _EditablePage {
   _EditablePage({
     required this.originalBytes,
     required this.processedBytes,
-    this.filter = ScanFilter.original,
-    this.quarterTurns = 0,
   });
 
   final Uint8List originalBytes;
   Uint8List processedBytes;
-  ScanFilter filter;
-  int quarterTurns;
+  ScanFilter filter = ScanFilter.original;
+  int quarterTurns = 0;
 }
 
 class ScanReviewScreen extends ConsumerStatefulWidget {
