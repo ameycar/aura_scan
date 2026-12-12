@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
+import '../scanner/scan_review_screen.dart';
+import '../scanner/services/document_processor.dart';
 import 'data/document_storage.dart';
 import 'models/aura_document.dart';
 import 'providers/documents_provider.dart';
@@ -26,6 +28,8 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   late AuraDocument _doc;
   Uint8List? _bytes;
   bool _loading = true;
+  bool _openingEditor = false;
+  int _reloadToken = 0;
 
   @override
   void initState() {
@@ -35,11 +39,13 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   }
 
   Future<void> _loadFile() async {
+    setState(() => _loading = true);
     final data = await DocumentStorage.readDocumentBytes(_doc);
     if (!mounted) return;
     setState(() {
       _bytes = data;
       _loading = false;
+      _reloadToken++;
     });
   }
 
@@ -60,6 +66,44 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
         ],
         text: _doc.title,
       );
+    }
+  }
+
+  Future<void> _openEditor() async {
+    if (_openingEditor) return;
+    setState(() => _openingEditor = true);
+    try {
+      final pages = await DocumentStorage.readEditablePages(_doc);
+      if (!mounted) return;
+      if (pages.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudieron cargar las páginas para editar.'),
+          ),
+        );
+        return;
+      }
+
+      final updatedDoc = await context.push<AuraDocument>(
+        '/scanner/review',
+        extra: ScanReviewArgs(
+          initialPages: pages,
+          initialCategory: _doc.category,
+          initialFormat: _doc.isPdf ? ExportFormat.pdf : ExportFormat.jpg,
+          existingDocument: _doc,
+        ),
+      );
+
+      if (!mounted || updatedDoc == null) return;
+      setState(() => _doc = updatedDoc);
+      await _loadFile();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo abrir el editor: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _openingEditor = false);
     }
   }
 
@@ -148,14 +192,9 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Compartir / Exportar',
-            onPressed: _bytes != null ? _shareFile : null,
-            icon: const Icon(Icons.share_outlined),
-          ),
-          IconButton(
             tooltip: 'Renombrar',
             onPressed: _renameDialog,
-            icon: const Icon(Icons.edit_outlined),
+            icon: const Icon(Icons.drive_file_rename_outline_rounded),
           ),
           IconButton(
             tooltip: 'Eliminar',
@@ -181,6 +220,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
                 )
               : _doc.isPdf
                   ? PdfPreview(
+                      key: ValueKey('${_doc.id}_$_reloadToken'),
                       build: (_) async => _bytes!,
                       useActions: false,
                       canChangeOrientation: false,
@@ -202,6 +242,66 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
                         ),
                       ),
                     ),
+      bottomNavigationBar: _bytes == null
+          ? null
+          : Container(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                border: Border(
+                  top: BorderSide(color: colors.border),
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: _openingEditor ? null : _shareFile,
+                        icon: const Icon(Icons.share_outlined, size: 19),
+                        label: const Text(
+                          'Compartir',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: _openingEditor ? null : _openEditor,
+                        icon: _openingEditor
+                            ? SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: colors.onAccent,
+                                ),
+                              )
+                            : const Icon(Icons.tune_rounded, size: 19),
+                        label: Text(
+                          _openingEditor ? 'Abriendo...' : 'Editar',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 }

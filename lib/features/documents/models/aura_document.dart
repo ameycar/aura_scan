@@ -9,6 +9,7 @@ class AuraDocument {
     required this.sizeBytes,
     required this.filePath,
     this.ocrText = '',
+    this.sourcePagePaths = const [],
   });
 
   final String id;
@@ -20,6 +21,7 @@ class AuraDocument {
   final int sizeBytes;
   final String filePath;
   final String ocrText;
+  final List<String> sourcePagePaths;
 
   bool get isPdf => format.toUpperCase() == 'PDF';
 
@@ -43,18 +45,24 @@ class AuraDocument {
   AuraDocument copyWith({
     String? title,
     String? category,
+    String? format,
+    int? pageCount,
+    int? sizeBytes,
+    String? filePath,
     String? ocrText,
+    List<String>? sourcePagePaths,
   }) {
     return AuraDocument(
       id: id,
       title: title ?? this.title,
       category: category ?? this.category,
-      format: format,
+      format: format ?? this.format,
       createdAt: createdAt,
-      pageCount: pageCount,
-      sizeBytes: sizeBytes,
-      filePath: filePath,
+      pageCount: pageCount ?? this.pageCount,
+      sizeBytes: sizeBytes ?? this.sizeBytes,
+      filePath: filePath ?? this.filePath,
       ocrText: ocrText ?? this.ocrText,
+      sourcePagePaths: sourcePagePaths ?? this.sourcePagePaths,
     );
   }
 
@@ -69,6 +77,7 @@ class AuraDocument {
       'sizeBytes': sizeBytes,
       'filePath': filePath,
       'ocrText': ocrText,
+      'sourcePagePaths': sourcePagePaths,
     };
   }
 
@@ -84,6 +93,10 @@ class AuraDocument {
       sizeBytes: json['sizeBytes'] as int? ?? 0,
       filePath: json['filePath'] as String? ?? '',
       ocrText: json['ocrText'] as String? ?? '',
+      sourcePagePaths: (json['sourcePagePaths'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
     );
   }
 }

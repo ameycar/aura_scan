@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
+import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/aura_document.dart';
 
@@ -29,6 +30,26 @@ class DocumentStorage {
     await prefs.setString(_storageKey, encoded);
   }
 
+  static Future<List<String>> _writeSourcePages(
+    Directory vaultDir,
+    List<Uint8List> sourcePages,
+  ) async {
+    final pagesDir = Directory('${vaultDir.path}/pages');
+    if (await pagesDir.exists()) {
+      await pagesDir.delete(recursive: true);
+    }
+    if (sourcePages.isEmpty) return const [];
+
+    await pagesDir.create(recursive: true);
+    final savedPaths = <String>[];
+    for (var i = 0; i < sourcePages.length; i++) {
+      final pageFile = File('${pagesDir.path}/page_$i.jpg');
+      await pageFile.writeAsBytes(sourcePages[i], flush: true);
+      savedPaths.add(pageFile.path);
+    }
+    return savedPaths;
+  }
+
   static Future<AuraDocument> saveDocument({
     required SharedPreferences prefs,
     required String title,
@@ -36,6 +57,7 @@ class DocumentStorage {
     required String format,
     required int pageCount,
     required Uint8List fileBytes,
+    List<Uint8List> sourcePages = const [],
   }) async {
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     final appDir = await getApplicationDocumentsDirectory();
@@ -48,6 +70,8 @@ class DocumentStorage {
     final file = File('${vaultDir.path}/document.$ext');
     await file.writeAsBytes(fileBytes, flush: true);
 
+    final savedPagePaths = await _writeSourcePages(vaultDir, sourcePages);
+
     final doc = AuraDocument(
       id: id,
       title: title.trim().isEmpty ? 'Documento_$id' : title.trim(),
@@ -57,6 +81,7 @@ class DocumentStorage {
       pageCount: pageCount,
       sizeBytes: fileBytes.length,
       filePath: file.path,
+      sourcePagePaths: savedPagePaths,
     );
 
     final current = loadDocumentsSync(prefs);
@@ -65,11 +90,88 @@ class DocumentStorage {
     return doc;
   }
 
+  static Future<AuraDocument> updateDocument({
+    required SharedPreferences prefs,
+    required AuraDocument existing,
+    required String title,
+    required String category,
+    required String format,
+    required int pageCount,
+    required Uint8List fileBytes,
+    List<Uint8List> sourcePages = const [],
+  }) async {
+    final appDir = await getApplicationDocumentsDirectory();
+    final vaultDir = Directory('${appDir.path}/aura_vault/${existing.id}');
+    if (!await vaultDir.exists()) {
+      await vaultDir.create(recursive: true);
+    }
+
+    final ext = format.toUpperCase() == 'PDF' ? 'pdf' : 'jpg';
+    final newFile = File('${vaultDir.path}/document.$ext');
+
+    // Si el usuario cambió el formato (ej. PDF a JPG), eliminar el archivo anterior
+    if (existing.filePath.isNotEmpty && existing.filePath != newFile.path) {
+      try {
+        final oldFile = File(existing.filePath);
+        if (await oldFile.exists()) {
+          await oldFile.delete();
+        }
+      } catch (_) {}
+    }
+
+    await newFile.writeAsBytes(fileBytes, flush: true);
+
+    final savedPagePaths = sourcePages.isNotEmpty
+        ? await _writeSourcePages(vaultDir, sourcePages)
+        : existing.sourcePagePaths;
+
+    final updatedDoc = existing.copyWith(
+      title: title.trim().isEmpty ? existing.title : title.trim(),
+      category: category,
+      format: format.toUpperCase(),
+      pageCount: pageCount,
+      sizeBytes: fileBytes.length,
+      filePath: newFile.path,
+      sourcePagePaths: savedPagePaths,
+    );
+
+    final current = loadDocumentsSync(prefs);
+    final updatedList = current
+        .map((item) => item.id == existing.id ? updatedDoc : item)
+        .toList();
+    await _persistList(prefs, updatedList);
+    return updatedDoc;
+  }
+
   static Future<Uint8List?> readDocumentBytes(AuraDocument doc) async {
     if (doc.filePath.isEmpty) return null;
     final file = File(doc.filePath);
     if (!await file.exists()) return null;
     return file.readAsBytes();
+  }
+
+  static Future<List<Uint8List>> readEditablePages(AuraDocument doc) async {
+    if (doc.sourcePagePaths.isNotEmpty) {
+      final loaded = <Uint8List>[];
+      for (final path in doc.sourcePagePaths) {
+        final f = File(path);
+        if (await f.exists()) {
+          loaded.add(await f.readAsBytes());
+        }
+      }
+      if (loaded.isNotEmpty) return loaded;
+    }
+
+    // Respaldo automático para documentos guardados antes de esta actualización
+    final bytes = await readDocumentBytes(doc);
+    if (bytes == null) return [];
+    if (!doc.isPdf) return [bytes];
+
+    final pages = <Uint8List>[];
+    await for (final page in Printing.raster(bytes, dpi: 150)) {
+      pages.add(await page.toPng());
+    }
+    return pages;
   }
 
   static Future<List<AuraDocument>> deleteDocument(

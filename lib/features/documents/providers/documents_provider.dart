@@ -17,6 +17,7 @@ class DocumentsController extends Notifier<List<AuraDocument>> {
     required String format,
     required int pageCount,
     required Uint8List fileBytes,
+    List<Uint8List> sourcePages = const [],
   }) async {
     final prefs = ref.read(sharedPreferencesProvider);
     final created = await DocumentStorage.saveDocument(
@@ -26,9 +27,37 @@ class DocumentsController extends Notifier<List<AuraDocument>> {
       format: format,
       pageCount: pageCount,
       fileBytes: fileBytes,
+      sourcePages: sourcePages,
     );
     state = [created, ...state];
     return created;
+  }
+
+  Future<AuraDocument> updateExistingDocument({
+    required AuraDocument existing,
+    required String title,
+    required String category,
+    required String format,
+    required int pageCount,
+    required Uint8List fileBytes,
+    List<Uint8List> sourcePages = const [],
+  }) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    final updated = await DocumentStorage.updateDocument(
+      prefs: prefs,
+      existing: existing,
+      title: title,
+      category: category,
+      format: format,
+      pageCount: pageCount,
+      fileBytes: fileBytes,
+      sourcePages: sourcePages,
+    );
+    state = [
+      for (final item in state)
+        if (item.id == updated.id) updated else item,
+    ];
+    return updated;
   }
 
   Future<void> deleteDocument(AuraDocument doc) async {

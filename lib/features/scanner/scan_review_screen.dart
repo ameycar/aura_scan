@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
+import '../documents/models/aura_document.dart';
 import '../documents/providers/documents_provider.dart';
 import 'services/document_processor.dart';
 import 'services/scanner_engine.dart';
@@ -14,11 +15,13 @@ class ScanReviewArgs {
     required this.initialPages,
     this.initialCategory = 'Otros',
     this.initialFormat = ExportFormat.pdf,
+    this.existingDocument,
   });
 
   final List<Uint8List> initialPages;
   final String initialCategory;
   final ExportFormat initialFormat;
+  final AuraDocument? existingDocument;
 }
 
 class _EditablePage {
@@ -63,6 +66,8 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
   bool _isProcessing = false;
   bool _isSaving = false;
 
+  bool get _isEditing => widget.args.existingDocument != null;
+
   @override
   void initState() {
     super.initState();
@@ -75,18 +80,27 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
         )
         .toList();
 
-    _selectedCategory = _categories.contains(widget.args.initialCategory)
-        ? widget.args.initialCategory
-        : 'Otros';
-    _selectedFormat = widget.args.initialFormat;
+    final existing = widget.args.existingDocument;
+    if (existing != null) {
+      _selectedCategory = _categories.contains(existing.category)
+          ? existing.category
+          : 'Otros';
+      _selectedFormat = existing.isPdf ? ExportFormat.pdf : ExportFormat.jpg;
+      _titleController = TextEditingController(text: existing.title);
+    } else {
+      _selectedCategory = _categories.contains(widget.args.initialCategory)
+          ? widget.args.initialCategory
+          : 'Otros';
+      _selectedFormat = widget.args.initialFormat;
 
-    final now = DateTime.now();
-    final stamp =
-        '${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}-${now.year}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
-    final prefix = _selectedFormat == ExportFormat.idCardSinglePagePdf
-        ? 'DNI'
-        : (_selectedCategory == 'Otros' ? 'Documento' : _selectedCategory);
-    _titleController = TextEditingController(text: '${prefix}_$stamp');
+      final now = DateTime.now();
+      final stamp =
+          '${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}-${now.year}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
+      final prefix = _selectedFormat == ExportFormat.idCardSinglePagePdf
+          ? 'DNI'
+          : (_selectedCategory == 'Otros' ? 'Documento' : _selectedCategory);
+      _titleController = TextEditingController(text: '${prefix}_$stamp');
+    }
   }
 
   @override
@@ -208,13 +222,24 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
               ? 1
               : _pages.length);
 
-      final savedDoc =
-          await ref.read(documentsProvider.notifier).saveNewDocument(
+      final existing = widget.args.existingDocument;
+      final savedDoc = existing != null
+          ? await ref.read(documentsProvider.notifier).updateExistingDocument(
+                existing: existing,
                 title: title,
                 category: _selectedCategory,
                 format: formatLabel,
                 pageCount: pageCount,
                 fileBytes: exportBytes,
+                sourcePages: processedList,
+              )
+          : await ref.read(documentsProvider.notifier).saveNewDocument(
+                title: title,
+                category: _selectedCategory,
+                format: formatLabel,
+                pageCount: pageCount,
+                fileBytes: exportBytes,
+                sourcePages: processedList,
               );
 
       if (!mounted) return;
@@ -244,11 +269,16 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Guardado: ${savedDoc.title} (${savedDoc.formattedSize})',
+            '${_isEditing ? 'Actualizado' : 'Guardado'}: ${savedDoc.title} (${savedDoc.formattedSize})',
           ),
         ),
       );
-      context.go('/documents');
+
+      if (_isEditing) {
+        context.pop(savedDoc);
+      } else {
+        context.go('/documents');
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -275,7 +305,9 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Revisar (${_currentIndex + 1}/${_pages.length})'),
+        title: Text(
+          '${_isEditing ? 'Editar' : 'Revisar'} (${_currentIndex + 1}/${_pages.length})',
+        ),
         actions: [
           IconButton(
             tooltip: 'Añadir con cámara',
@@ -377,97 +409,164 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
           // Miniaturas multipágina
           if (_pages.length > 1)
-            SizedBox(
-              height: 62,
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                scrollDirection: Axis.horizontal,
-                itemCount: _pages.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final selected = index == _currentIndex;
-                  return GestureDetector(
-                    onTap: () => setState(() => _currentIndex = index),
-                    child: Container(
-                      width: 50,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: selected ? colors.accent : colors.border,
-                          width: selected ? 2 : 1,
-                        ),
-                      ),
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(6),
-                              child: Image.memory(
-                                _pages[index].processedBytes,
-                                fit: BoxFit.cover,
-                              ),
-                            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SizedBox(
+                height: 58,
+                child: ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _pages.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) {
+                    final selected = index == _currentIndex;
+                    return GestureDetector(
+                      onTap: () => setState(() => _currentIndex = index),
+                      child: Container(
+                        width: 48,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: selected ? colors.accent : colors.border,
+                            width: selected ? 2 : 1,
                           ),
-                          Positioned(
-                            left: 3,
-                            bottom: 3,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withAlpha(170),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                '${index + 1}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
+                        ),
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: Image.memory(
+                                  _pages[index].processedBytes,
+                                  fit: BoxFit.cover,
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                            Positioned(
+                              left: 3,
+                              bottom: 3,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withAlpha(170),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  '${index + 1}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
             ),
 
-          // Panel inferior de filtros, nombre, categoría y exportación
+          // Barra fija de acciones rápidas: siempre visible sin hacer scroll
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    onPressed: _isSaving
+                        ? null
+                        : () => _saveDocument(shareAfter: true),
+                    icon: const Icon(Icons.share_outlined, size: 19),
+                    label: const Text(
+                      'Compartir',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    onPressed: _isSaving
+                        ? null
+                        : () => _saveDocument(shareAfter: false),
+                    icon: _isSaving
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.onAccent,
+                            ),
+                          )
+                        : const Icon(Icons.check_rounded, size: 19),
+                    label: Text(
+                      _isSaving
+                          ? 'Guardando...'
+                          : (_isEditing ? 'Actualizar' : 'Guardar'),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(),
+
+          // Panel inferior desplazable con filtros y opciones completas de edición
           Expanded(
             flex: 5,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
               children: [
                 Text('Filtro de imagen', style: textTheme.labelMedium),
                 const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: ScanFilter.values.map((filter) {
-                    final selected = currentPage.filter == filter;
-                    return ChoiceChip(
-                      label: Text(filter.label),
-                      selected: selected,
-                      onSelected: (_) => _applyFilterToCurrent(filter),
-                      selectedColor: colors.accent,
-                      backgroundColor: colors.surface,
-                      side: BorderSide(
-                        color: selected ? colors.accent : colors.border,
-                      ),
-                      labelStyle: TextStyle(
-                        color: selected ? colors.onAccent : colors.textPrimary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      showCheckmark: false,
-                    );
-                  }).toList(),
+                SizedBox(
+                  height: 38,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: ScanFilter.values.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final filter = ScanFilter.values[index];
+                      final selected = currentPage.filter == filter;
+                      return ChoiceChip(
+                        label: Text(filter.label),
+                        selected: selected,
+                        onSelected: (_) => _applyFilterToCurrent(filter),
+                        selectedColor: colors.accent,
+                        backgroundColor: colors.surface,
+                        visualDensity: VisualDensity.compact,
+                        side: BorderSide(
+                          color: selected ? colors.accent : colors.border,
+                        ),
+                        labelStyle: TextStyle(
+                          color: selected ? colors.onAccent : colors.textPrimary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        showCheckmark: false,
+                      );
+                    },
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -504,44 +603,30 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                   }).toList(),
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Formato', style: textTheme.labelMedium),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: ExportFormat.values.map((fmt) {
-                              final selected = _selectedFormat == fmt;
-                              return ChoiceChip(
-                                label: Text(fmt.label),
-                                selected: selected,
-                                onSelected: (_) =>
-                                    setState(() => _selectedFormat = fmt),
-                                selectedColor: colors.accent,
-                                backgroundColor: colors.surface,
-                                side: BorderSide(
-                                  color:
-                                      selected ? colors.accent : colors.border,
-                                ),
-                                labelStyle: TextStyle(
-                                  color: selected
-                                      ? colors.onAccent
-                                      : colors.textPrimary,
-                                  fontSize: 12,
-                                ),
-                                showCheckmark: false,
-                              );
-                            }).toList(),
-                          ),
-                        ],
+                Text('Formato', style: textTheme.labelMedium),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: ExportFormat.values.map((fmt) {
+                    final selected = _selectedFormat == fmt;
+                    return ChoiceChip(
+                      label: Text(fmt.label),
+                      selected: selected,
+                      onSelected: (_) =>
+                          setState(() => _selectedFormat = fmt),
+                      selectedColor: colors.accent,
+                      backgroundColor: colors.surface,
+                      side: BorderSide(
+                        color: selected ? colors.accent : colors.border,
                       ),
-                    ),
-                  ],
+                      labelStyle: TextStyle(
+                        color: selected ? colors.onAccent : colors.textPrimary,
+                        fontSize: 12,
+                      ),
+                      showCheckmark: false,
+                    );
+                  }).toList(),
                 ),
                 const SizedBox(height: 12),
                 Text('Peso objetivo (Compresor)', style: textTheme.labelMedium),
@@ -567,42 +652,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                       showCheckmark: false,
                     );
                   }).toList(),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _isSaving
-                            ? null
-                            : () => _saveDocument(shareAfter: true),
-                        icon: const Icon(Icons.share_outlined),
-                        label: const Text('Compartir'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 2,
-                      child: ElevatedButton.icon(
-                        onPressed: _isSaving
-                            ? null
-                            : () => _saveDocument(shareAfter: false),
-                        icon: _isSaving
-                            ? SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: colors.onAccent,
-                                ),
-                              )
-                            : const Icon(Icons.check_rounded),
-                        label: Text(
-                          _isSaving ? 'Guardando...' : 'Guardar en Bóveda',
-                        ),
-                      ),
-                    ),
-                  ],
                 ),
               ],
             ),
