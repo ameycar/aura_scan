@@ -7,6 +7,7 @@ class AppPreferences {
     this.currency = 'PEN',
     this.cloudSyncEnabled = false,
     this.vaultPin,
+    this.biometricEnabled = false,
     this.isAuraPlusUnlocked = false,
     this.lastBackupAt,
   });
@@ -14,6 +15,7 @@ class AppPreferences {
   final String currency; // PEN, USD, EUR
   final bool cloudSyncEnabled;
   final String? vaultPin;
+  final bool biometricEnabled;
   final bool isAuraPlusUnlocked;
   final DateTime? lastBackupAt;
 
@@ -50,6 +52,7 @@ class AppPreferences {
     bool? cloudSyncEnabled,
     String? vaultPin,
     bool clearVaultPin = false,
+    bool? biometricEnabled,
     bool? isAuraPlusUnlocked,
     DateTime? lastBackupAt,
   }) {
@@ -57,6 +60,7 @@ class AppPreferences {
       currency: currency ?? this.currency,
       cloudSyncEnabled: cloudSyncEnabled ?? this.cloudSyncEnabled,
       vaultPin: clearVaultPin ? null : (vaultPin ?? this.vaultPin),
+      biometricEnabled: biometricEnabled ?? this.biometricEnabled,
       isAuraPlusUnlocked: isAuraPlusUnlocked ?? this.isAuraPlusUnlocked,
       lastBackupAt: lastBackupAt ?? this.lastBackupAt,
     );
@@ -67,6 +71,7 @@ class AppPreferences {
       'currency': currency,
       'cloudSyncEnabled': cloudSyncEnabled,
       'vaultPin': vaultPin,
+      'biometricEnabled': biometricEnabled,
       'isAuraPlusUnlocked': isAuraPlusUnlocked,
       'lastBackupAt': lastBackupAt?.toIso8601String(),
     };
@@ -77,6 +82,7 @@ class AppPreferences {
       currency: json['currency'] as String? ?? 'PEN',
       cloudSyncEnabled: json['cloudSyncEnabled'] as bool? ?? false,
       vaultPin: json['vaultPin'] as String?,
+      biometricEnabled: json['biometricEnabled'] as bool? ?? false,
       isAuraPlusUnlocked: json['isAuraPlusUnlocked'] as bool? ?? false,
       lastBackupAt: DateTime.tryParse(json['lastBackupAt'] as String? ?? ''),
     );
@@ -116,8 +122,14 @@ class PreferencesController extends Notifier<AppPreferences> {
     await _save(state.copyWith(vaultPin: pin));
   }
 
+  Future<void> setBiometricEnabled(bool enabled) async {
+    await _save(state.copyWith(biometricEnabled: enabled));
+  }
+
   Future<void> clearVaultPin() async {
-    await _save(state.copyWith(clearVaultPin: true));
+    await _save(
+      state.copyWith(clearVaultPin: true, biometricEnabled: false),
+    );
     ref.read(vaultLockProvider.notifier).unlock();
   }
 

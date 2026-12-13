@@ -4,6 +4,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../documents/providers/documents_provider.dart';
 import '../finance/providers/finance_provider.dart';
+import '../security/biometric_service.dart';
 import 'providers/preferences_provider.dart';
 import 'services/backup_service.dart';
 
@@ -16,6 +17,62 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _busyBackup = false;
+  bool _biometricAvailable = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkBiometrics();
+  }
+
+  Future<void> _checkBiometrics() async {
+    final available = await BiometricService.isAvailable();
+    if (!mounted) return;
+    setState(() => _biometricAvailable = available);
+  }
+
+  Future<void> _toggleBiometric(bool value) async {
+    final prefs = ref.read(preferencesProvider);
+    if (!prefs.isVaultLockEnabled) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Activa primero el PIN de 4 dígitos como respaldo.'),
+        ),
+      );
+      await _configureVaultPin();
+      return;
+    }
+
+    if (!value) {
+      await ref.read(preferencesProvider.notifier).setBiometricEnabled(false);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Desbloqueo biométrico desactivado.')),
+      );
+      return;
+    }
+
+    final ok = await BiometricService.authenticate(
+      reason: 'Confirma tu huella o rostro para activar el desbloqueo biométrico',
+    );
+    if (!mounted) return;
+
+    if (ok) {
+      await ref.read(preferencesProvider.notifier).setBiometricEnabled(true);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Huella / Face ID activado. Pruébalo con "Bloquear bóveda ahora".'),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No se pudo verificar tu huella o rostro.'),
+        ),
+      );
+    }
+  }
 
   Future<void> _selectExecutiveGold() async {
     final prefs = ref.read(preferencesProvider);
@@ -95,7 +152,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(
-          prefs.isVaultLockEnabled ? 'Administrar PIN de Bóveda' : 'Activar PIN de Bóveda',
+          prefs.isVaultLockEnabled
+              ? 'Administrar PIN de Bóveda'
+              : 'Activar PIN de Bóveda',
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -182,7 +241,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('PIN de bóveda activado. Puedes probarlo con "Bloquear ahora".'),
+          content: Text(
+            'PIN de bóveda activado. Puedes probarlo con "Bloquear ahora".',
+          ),
         ),
       );
     }
@@ -238,7 +299,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (docs.isEmpty && txs.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('No tienes documentos ni movimientos para respaldar todavía.'),
+          content: Text(
+            'No tienes documentos ni movimientos para respaldar todavía.',
+          ),
         ),
       );
       return;
@@ -336,7 +399,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 '• Escaneo, recorte, OCR e interpretación de facturas se ejecutan 100 % en este dispositivo.\n'
                 '• Ningún documento ni dato financiero se envía automáticamente a servidores externos.\n'
                 '• Si activas el respaldo opcional, tú eliges cuándo guardar tu archivo .aurabackup en tu propio Google Drive o PC.\n'
-                '• Los permisos de cámara y galería solo se utilizan cuando tú inicias una captura o importación.',
+                '• Los permisos de cámara, galería y biometría solo se utilizan cuando tú los autorizas.',
                 style: textTheme.bodyMedium?.copyWith(
                   color: colors.textSecondary,
                   height: 1.45,
@@ -448,6 +511,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: _configureVaultPin,
                 ),
+                const Divider(),
+                SwitchListTile(
+                  secondary: Icon(
+                    Icons.fingerprint_rounded,
+                    color: (prefs.biometricEnabled && _biometricAvailable)
+                        ? colors.success
+                        : colors.accent,
+                  ),
+                  title: const Text('Huella digital / Face ID'),
+                  subtitle: Text(
+                    !_biometricAvailable
+                        ? 'Disponible en celulares con biometría configurada'
+                        : (prefs.isVaultLockEnabled
+                            ? (prefs.biometricEnabled
+                                ? 'Activo • Desbloqueo rápido con tu sensor'
+                                : 'Actívalo para desbloquear sin escribir el PIN')
+                            : 'Activa primero el PIN de 4 dígitos como respaldo'),
+                  ),
+                  value: prefs.biometricEnabled &&
+                      prefs.isVaultLockEnabled &&
+                      _biometricAvailable,
+                  onChanged: _biometricAvailable ? _toggleBiometric : null,
+                ),
                 if (prefs.isVaultLockEnabled) ...[
                   const Divider(),
                   ListTile(
@@ -456,7 +542,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       color: colors.accent,
                     ),
                     title: const Text('Bloquear bóveda ahora'),
-                    subtitle: const Text('Solicitar PIN inmediatamente'),
+                    subtitle: const Text(
+                      'Solicitar huella o PIN inmediatamente',
+                    ),
                     onTap: () => ref.read(vaultLockProvider.notifier).lock(),
                   ),
                 ],

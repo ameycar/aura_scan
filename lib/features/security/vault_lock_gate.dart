@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_theme.dart';
 import '../settings/providers/preferences_provider.dart';
+import 'biometric_service.dart';
 
 class VaultLockGate extends ConsumerStatefulWidget {
   const VaultLockGate({
@@ -20,11 +21,26 @@ class _VaultLockGateState extends ConsumerState<VaultLockGate>
   String _enteredPin = '';
   String? _errorText;
   DateTime? _pausedAt;
+  bool _biometricAvailable = false;
+  bool _authenticatingBiometric = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _initBiometrics();
+  }
+
+  Future<void> _initBiometrics() async {
+    final available = await BiometricService.isAvailable();
+    if (!mounted) return;
+    setState(() => _biometricAvailable = available);
+
+    final prefs = ref.read(preferencesProvider);
+    final isLocked = ref.read(vaultLockProvider);
+    if (available && isLocked && prefs.biometricEnabled) {
+      await _tryBiometricUnlock();
+    }
   }
 
   @override
@@ -44,6 +60,30 @@ class _VaultLockGateState extends ConsumerState<VaultLockGate>
       if (elapsed >= const Duration(minutes: 2)) {
         ref.read(vaultLockProvider.notifier).lock();
       }
+    }
+  }
+
+  Future<void> _tryBiometricUnlock() async {
+    if (_authenticatingBiometric || !_biometricAvailable) return;
+    final prefs = ref.read(preferencesProvider);
+    final isLocked = ref.read(vaultLockProvider);
+    if (!isLocked || !prefs.biometricEnabled) return;
+
+    _authenticatingBiometric = true;
+    try {
+      final authenticated = await BiometricService.authenticate(
+        reason: 'Desbloquea tu bóveda de AURA SCAN',
+      );
+      if (!mounted) return;
+      if (authenticated) {
+        setState(() {
+          _enteredPin = '';
+          _errorText = null;
+        });
+        ref.read(vaultLockProvider.notifier).unlock();
+      }
+    } finally {
+      _authenticatingBiometric = false;
     }
   }
 
@@ -82,6 +122,14 @@ class _VaultLockGateState extends ConsumerState<VaultLockGate>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(vaultLockProvider, (previous, next) {
+      if (next && previous != true) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _tryBiometricUnlock();
+        });
+      }
+    });
+
     final prefs = ref.watch(preferencesProvider);
     final isLocked = ref.watch(vaultLockProvider);
 
@@ -91,6 +139,7 @@ class _VaultLockGateState extends ConsumerState<VaultLockGate>
 
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
+    final showBiometricButton = prefs.biometricEnabled && _biometricAvailable;
 
     return Scaffold(
       backgroundColor: colors.background,
@@ -126,7 +175,9 @@ class _VaultLockGateState extends ConsumerState<VaultLockGate>
               Text('Bóveda protegida', style: textTheme.titleLarge),
               const SizedBox(height: 6),
               Text(
-                'Ingresa tu PIN de 4 dígitos para acceder a AURA SCAN',
+                showBiometricButton
+                    ? 'Usa tu huella / rostro o ingresa tu PIN de 4 dígitos'
+                    : 'Ingresa tu PIN de 4 dígitos para acceder a AURA SCAN',
                 textAlign: TextAlign.center,
                 style: textTheme.labelMedium?.copyWith(fontSize: 13),
               ),
@@ -168,7 +219,7 @@ class _VaultLockGateState extends ConsumerState<VaultLockGate>
               ),
               const SizedBox(height: 16),
 
-              // Teclado numérico minimalista
+              // Teclado numérico minimalista + botón biométrico
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 270),
                 child: Column(
@@ -191,7 +242,22 @@ class _VaultLockGateState extends ConsumerState<VaultLockGate>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const SizedBox(width: 72, height: 58),
+                        if (showBiometricButton)
+                          SizedBox(
+                            width: 72,
+                            height: 58,
+                            child: IconButton(
+                              tooltip: 'Desbloquear con Huella / Face ID',
+                              onPressed: _tryBiometricUnlock,
+                              icon: Icon(
+                                Icons.fingerprint_rounded,
+                                size: 30,
+                                color: colors.accent,
+                              ),
+                            ),
+                          )
+                        else
+                          const SizedBox(width: 72, height: 58),
                         _PinKey(
                           label: '0',
                           onTap: () => _appendDigit('0'),
