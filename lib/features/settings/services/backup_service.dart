@@ -26,7 +26,7 @@ class BackupService {
     required List<FinanceTransaction> transactions,
     required AppPreferences preferences,
   }) async {
-    final encodedDocs = >[];
+    final List<Object> encodedDocs = [];
 
     for (final doc in documents) {
       final fileBytes = await DocumentStorage.readDocumentBytes(doc);
