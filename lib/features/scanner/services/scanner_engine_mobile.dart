@@ -10,7 +10,9 @@ class ScannerEngine {
     if (Platform.isAndroid) {
       final options = DocumentScannerOptions(
         documentFormat: DocumentFormat.jpeg,
-        mode: ScannerMode.full,
+        // Modo base: conserva detección de bordes, recorte y rotación sin
+        // pasar por los filtros débiles de ML Kit, entrando directo al motor AURA.
+        mode: ScannerMode.base,
         pageLimit: pageLimit,
         isGalleryImport: true,
       );

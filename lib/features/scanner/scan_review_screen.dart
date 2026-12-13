@@ -12,6 +12,7 @@ import '../finance/providers/finance_provider.dart';
 import '../intelligence/models/extracted_document_data.dart';
 import '../intelligence/services/document_intelligence.dart';
 import '../intelligence/services/ocr_engine.dart';
+import '../settings/providers/preferences_provider.dart';
 import 'services/document_processor.dart';
 import 'services/scanner_engine.dart';
 
@@ -83,6 +84,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
   int _currentIndex = 0;
   bool _isProcessing = false;
   bool _isSaving = false;
+  bool _comparingOriginal = false;
 
   // Estado del motor OCR e Inteligencia Documental
   bool _isAnalyzingOcr = false;
@@ -112,6 +114,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
     _vendorController = TextEditingController();
     _amountController = TextEditingController();
+    _financeCurrency = ref.read(preferencesProvider).currency;
 
     final existing = widget.args.existingDocument;
     if (existing != null) {
@@ -144,10 +147,36 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
       _titleController = TextEditingController(text: '${prefix}_$stamp');
     }
 
-    if (OcrEngine.supportsLocalOcr && _pages.isNotEmpty && _ocrText.isEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _runLocalOcr();
-      });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initializeScanPipeline();
+    });
+  }
+
+  Future<void> _initializeScanPipeline() async {
+    if (!mounted || _pages.isEmpty) return;
+
+    // En escaneos nuevos aplicamos Magia Color automáticamente (quita sombras)
+    if (!_isEditing) {
+      setState(() => _isProcessing = true);
+      try {
+        for (final page in _pages) {
+          final cleaned = await DocumentProcessor.processPage(
+            originalBytes: page.originalBytes,
+            filter: ScanFilter.magicColor,
+            quarterTurns: page.quarterTurns,
+          );
+          if (!mounted) return;
+          page.filter = ScanFilter.magicColor;
+          page.processedBytes = cleaned;
+        }
+      } finally {
+        if (mounted) setState(() => _isProcessing = false);
+      }
+    }
+
+    // Correr OCR local sobre las páginas ya limpias para mayor precisión
+    if (OcrEngine.supportsLocalOcr && _ocrText.isEmpty && mounted) {
+      await _runLocalOcr();
     }
   }
 
@@ -273,7 +302,10 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
   Future<void> _applyFilterToCurrent(ScanFilter filter) async {
     if (_pages.isEmpty || _isProcessing) return;
-    setState(() => _isProcessing = true);
+    setState(() {
+      _isProcessing = true;
+      _comparingOriginal = false;
+    });
     try {
       final page = _pages[_currentIndex];
       final updated = await DocumentProcessor.processPage(
@@ -319,15 +351,35 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
           ? await ScannerEngine.scanWithCamera(pageLimit: 10)
           : await ScannerEngine.importFromGallery();
       if (newBytes.isEmpty || !mounted) return;
-      setState(() {
+
+      setState(() => _isProcessing = true);
+      try {
+        final targetFilter = _pages.isNotEmpty
+            ? _pages[_currentIndex].filter
+            : ScanFilter.magicColor;
         for (final bytes in newBytes) {
-          _pages.add(
-            _EditablePage(originalBytes: bytes, processedBytes: bytes),
-          );
+          final cleaned = targetFilter == ScanFilter.original
+              ? bytes
+              : await DocumentProcessor.processPage(
+                  originalBytes: bytes,
+                  filter: targetFilter,
+                  quarterTurns: 0,
+                );
+          if (!mounted) return;
+          final page = _EditablePage(
+            originalBytes: bytes,
+            processedBytes: cleaned,
+          )..filter = targetFilter;
+          _pages.add(page);
         }
-        _currentIndex = _pages.length - 1;
-      });
-      if (OcrEngine.supportsLocalOcr) {
+        if (mounted) {
+          setState(() => _currentIndex = _pages.length - 1);
+        }
+      } finally {
+        if (mounted) setState(() => _isProcessing = false);
+      }
+
+      if (OcrEngine.supportsLocalOcr && mounted) {
         await _runLocalOcr();
       }
     } catch (e) {
@@ -505,6 +557,9 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
     final currentPage = _pages[_currentIndex];
     final extracted = _extracted;
+    final previewBytes = _comparingOriginal
+        ? currentPage.originalBytes
+        : currentPage.processedBytes;
 
     return Scaffold(
       appBar: AppBar(
@@ -547,22 +602,102 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                         maxScale: 4.0,
                         child: Center(
                           child: Image.memory(
-                            currentPage.processedBytes,
+                            previewBytes,
                             fit: BoxFit.contain,
                           ),
                         ),
                       ),
                     ),
                   ),
+                  if (_comparingOriginal)
+                    Positioned(
+                      left: 10,
+                      top: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withAlpha(190),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'Foto original',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
                   if (_isProcessing)
                     Positioned.fill(
                       child: Container(
                         decoration: BoxDecoration(
-                          color: Colors.black.withAlpha(90),
+                          color: Colors.black.withAlpha(110),
                           borderRadius: BorderRadius.circular(13),
                         ),
                         child: const Center(
-                          child: CircularProgressIndicator(),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CircularProgressIndicator(),
+                              SizedBox(height: 10),
+                              Text(
+                                'Limpiando sombras y enfocando...',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  // Botón Comparar (mantener presionado para ver original)
+                  if (currentPage.filter != ScanFilter.original && !_isProcessing)
+                    Positioned(
+                      left: 10,
+                      bottom: 10,
+                      child: GestureDetector(
+                        onTapDown: (_) =>
+                            setState(() => _comparingOriginal = true),
+                        onTapUp: (_) =>
+                            setState(() => _comparingOriginal = false),
+                        onTapCancel: () =>
+                            setState(() => _comparingOriginal = false),
+                        child: Container(
+                          height: 38,
+                          padding: const EdgeInsets.symmetric(horizontal: 11),
+                          decoration: BoxDecoration(
+                            color: _comparingOriginal
+                                ? colors.accent
+                                : Colors.black.withAlpha(175),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.compare_rounded,
+                                size: 17,
+                                color: Colors.white,
+                              ),
+                              SizedBox(width: 5),
+                              Text(
+                                'Comparar',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -686,7 +821,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                       minimumSize: const Size.fromHeight(46),
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                     ),
-                    onPressed: _isSaving
+                    onPressed: (_isSaving || _isProcessing)
                         ? null
                         : () => _saveDocument(shareAfter: true),
                     icon: const Icon(Icons.share_outlined, size: 19),
@@ -705,7 +840,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                       minimumSize: const Size.fromHeight(46),
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                     ),
-                    onPressed: _isSaving
+                    onPressed: (_isSaving || _isProcessing)
                         ? null
                         : () => _saveDocument(shareAfter: false),
                     icon: _isSaving
@@ -733,13 +868,13 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
           ),
           const Divider(),
 
-          // Panel inferior desplazable con filtros, IA local y opciones completas
+          // Panel inferior desplazable con filtros de escáner, IA local y opciones
           Expanded(
             flex: 5,
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
               children: [
-                Text('Filtro de imagen', style: textTheme.labelMedium),
+                Text('Filtro de escáner', style: textTheme.labelMedium),
                 const SizedBox(height: 6),
                 SizedBox(
                   height: 38,

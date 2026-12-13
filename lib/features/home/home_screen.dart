@@ -54,6 +54,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final recentDocs = documents.take(4).toList();
     final totalStorage = formatTotalStorage(documents);
 
+    final heroGradient = colors.isExecutiveGold
+        ? const LinearGradient(
+            colors: [Color(0xFFC9A24D), Color(0xFFE0BC6A)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          )
+        : const LinearGradient(
+            colors: [Color(0xFF1D4ED8), Color(0xFF2563EB), Color(0xFF0EA5E9)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          );
+
     return Scaffold(
       body: SafeArea(
         child: ListView(
@@ -104,7 +116,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       TextSpan(
                         text: 'SCAN',
                         style: TextStyle(
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w600,
                           color: colors.accent,
                         ),
                       ),
@@ -121,9 +133,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       vertical: 6,
                     ),
                     decoration: BoxDecoration(
-                      color: colors.accent.withAlpha(22),
+                      color: colors.accent.withAlpha(26),
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: colors.accent.withAlpha(80)),
+                      border: Border.all(color: colors.accent.withAlpha(95)),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -182,7 +194,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 18),
 
             Text(
               'Tu asistente documental',
@@ -207,7 +219,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 context.go('/documents');
               },
               decoration: InputDecoration(
-                hintText: 'Buscar por nombre, tipo, fecha o texto OCR...',
+                hintText: 'Buscar por nombre, tipo o texto...',
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: IconButton(
                   tooltip: 'Ir a búsqueda',
@@ -226,58 +238,74 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Row(
               children: [
                 Expanded(
-                  flex: 3,
-                  child: Material(
-                    color: colors.accent,
-                    borderRadius: BorderRadius.circular(14),
-                    child: InkWell(
-                      onTap: () => context.push('/scanner'),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: heroGradient,
                       borderRadius: BorderRadius.circular(14),
-                      child: Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: colors.onAccent.withAlpha(36),
-                                borderRadius: BorderRadius.circular(12),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colors.accent.withAlpha(64),
+                          blurRadius: 14,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        onTap: () => context.push('/scanner'),
+                        borderRadius: BorderRadius.circular(14),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 16,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 42,
+                                height: 42,
+                                decoration: BoxDecoration(
+                                  color: colors.onAccent.withAlpha(42),
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                                child: Icon(
+                                  Icons.document_scanner_rounded,
+                                  color: colors.onAccent,
+                                  size: 22,
+                                ),
                               ),
-                              child: Icon(
-                                Icons.document_scanner_rounded,
-                                color: colors.onAccent,
-                                size: 24,
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Escanear documento',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: textTheme.titleMedium?.copyWith(
-                                      color: colors.onAccent,
-                                      fontWeight: FontWeight.w600,
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Escanear documento',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: textTheme.titleMedium?.copyWith(
+                                        fontSize: 15,
+                                        color: colors.onAccent,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Factura, recibo, contrato o DNI',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: textTheme.bodyMedium?.copyWith(
-                                      fontSize: 12,
-                                      color: colors.onAccent.withAlpha(220),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Factura, recibo o DNI',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: textTheme.bodyMedium?.copyWith(
+                                        fontSize: 12,
+                                        color: colors.onAccent.withAlpha(230),
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -291,11 +319,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     onTap: _quickImport,
                     borderRadius: BorderRadius.circular(14),
                     child: Container(
-                      width: 82,
-                      height: 80,
+                      width: 78,
+                      height: 76,
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: colors.border),
+                        border: Border.all(
+                          color: colors.accent.withAlpha(90),
+                        ),
                       ),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -303,9 +333,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           Icon(
                             Icons.upload_file_outlined,
                             color: colors.accent,
-                            size: 24,
+                            size: 23,
                           ),
-                          const SizedBox(height: 5),
+                          const SizedBox(height: 4),
                           Text(
                             'Importar',
                             style: textTheme.labelMedium?.copyWith(
@@ -328,7 +358,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               physics: const NeverScrollableScrollPhysics(),
               crossAxisSpacing: 12,
               mainAxisSpacing: 12,
-              childAspectRatio: 1.6,
+              childAspectRatio: 1.55,
               children: [
                 _QuickModuleCard(
                   icon: Icons.badge_outlined,
@@ -421,7 +451,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           Icon(
                             Icons.storage_rounded,
                             size: 16,
-                            color: colors.textSecondary,
+                            color: colors.accent,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -527,7 +557,7 @@ class _QuickModuleCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(13),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: colors.border),
@@ -536,7 +566,15 @@ class _QuickModuleCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Icon(icon, size: 22, color: colors.accent),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: colors.accent.withAlpha(24),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(icon, size: 19, color: colors.accent),
+              ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
