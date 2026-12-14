@@ -60,6 +60,17 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
     final safeName = _doc.title.replaceAll(RegExp(r'[^\w\-]'), '_');
     if (_doc.isPdf) {
       await Printing.sharePdf(bytes: data, filename: '$safeName.pdf');
+    } else if (_doc.isPng) {
+      await Share.shareXFiles(
+        [
+          XFile.fromData(
+            data,
+            mimeType: 'image/png',
+            name: '$safeName.png',
+          ),
+        ],
+        text: _doc.title,
+      );
     } else {
       await Share.shareXFiles(
         [
@@ -286,12 +297,16 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
         return;
       }
 
+      final initialFormat = _doc.isPdf
+          ? ExportFormat.pdf
+          : (_doc.isPng ? ExportFormat.png : ExportFormat.jpg);
+
       final updatedDoc = await context.push<AuraDocument>(
         '/scanner/review',
         extra: ScanReviewArgs(
           initialPages: pages,
           initialCategory: _doc.category,
-          initialFormat: _doc.isPdf ? ExportFormat.pdf : ExportFormat.jpg,
+          initialFormat: initialFormat,
           existingDocument: _doc,
         ),
       );

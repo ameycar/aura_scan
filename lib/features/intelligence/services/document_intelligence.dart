@@ -1,6 +1,46 @@
 import '../models/extracted_document_data.dart';
 
+class _AmountCandidate {
+  const _AmountCandidate({
+    required this.amount,
+    required this.priority,
+    required this.hasCurrency,
+    required this.lineIndex,
+  });
+
+  final double amount;
+  final int priority;
+  final bool hasCurrency;
+  final int lineIndex;
+}
+
 class DocumentIntelligence {
+  static final RegExp _dmyDateRegex = RegExp(
+    r'\b(0?[1-9]|[12][0-9]|3[01])[/\-\.](0?[1-9]|1[0-2])[/\-\.](20\d{2}|\d{2})\b',
+  );
+
+  static final RegExp _ymdDateRegex = RegExp(
+    r'\b(20\d{2})[/\-\.](0?[1-9]|1[0-2])[/\-\.](0?[1-9]|[12][0-9]|3[01])\b',
+  );
+
+  static final RegExp _timeRegex = RegExp(r'\b\d{1,2}:\d{2}(?::\d{2})?\b');
+
+  static final RegExp _percentRegex = RegExp(r'\b\d+(?:[.,]\d+)?\s*%');
+
+  static final RegExp _unitRegex = RegExp(
+    r'\b\d+(?:[.,]\d+)?\s*(?:M3|M2|KWH|KW|KG|GR|ML|LT|CM|MM)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _currencyAmountRegex = RegExp(
+    r'(?:S\s*\/\.?|US\$|\$|€)[\s\*\.\-]*([0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{2}|[0-9]+[.,][0-9]{2})(?![0-9.,\-])',
+    caseSensitive: false,
+  );
+
+  static final RegExp _plainAmountRegex = RegExp(
+    r'(?<![0-9.,\-])([0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{2}|[0-9]+[.,][0-9]{2})(?![0-9.,\-])',
+  );
+
   static ExtractedDocumentData analyze(
     String rawText, {
     String? fallbackCategory,
@@ -72,17 +112,28 @@ class DocumentIntelligence {
       return 'Identidad';
     }
 
+    if (upper.contains('SEDAPAL') ||
+        upper.contains('LUZ DEL SUR') ||
+        upper.contains('ENEL') ||
+        upper.contains('PLUZ') ||
+        upper.contains('CALIDDA') ||
+        upper.contains('CÁLIDDA') ||
+        upper.contains('SUMINISTRO') ||
+        upper.contains('RECIBO')) {
+      return 'Recibos';
+    }
+
     if (upper.contains('FACTURA') ||
         upper.contains('BOLETA DE VENTA') ||
         upper.contains('BOLETA ELECTR') ||
         upper.contains('COMPROBANTE DE PAGO') ||
         upper.contains('IGV') ||
+        upper.contains('I.G.V') ||
         upper.contains('RUC')) {
       return 'Facturas';
     }
 
-    if (upper.contains('RECIBO') ||
-        upper.contains('TICKET') ||
+    if (upper.contains('TICKET') ||
         upper.contains('VOUCHER') ||
         upper.contains('OPERACION') ||
         upper.contains('TOTAL A PAGAR') ||
@@ -139,8 +190,7 @@ class DocumentIntelligence {
   }
 
   static DateTime? _extractDate(String text) {
-    final dmy = RegExp(r'\b(0?[1-9]|[12][0-9]|3[01])[/\-\.](0?[1-9]|1[0-2])[/\-\.](20\d{2}|\d{2})\b')
-        .firstMatch(text);
+    final dmy = _dmyDateRegex.firstMatch(text);
     if (dmy != null) {
       final day = int.parse(dmy.group(1)!);
       final month = int.parse(dmy.group(2)!);
@@ -151,8 +201,7 @@ class DocumentIntelligence {
       }
     }
 
-    final ymd = RegExp(r'\b(20\d{2})[/\-\.](0?[1-9]|1[0-2])[/\-\.](0?[1-9]|[12][0-9]|3[01])\b')
-        .firstMatch(text);
+    final ymd = _ymdDateRegex.firstMatch(text);
     if (ymd != null) {
       final year = int.parse(ymd.group(1)!);
       final month = int.parse(ymd.group(2)!);
@@ -189,42 +238,182 @@ class DocumentIntelligence {
     return value;
   }
 
+  static String _sanitizeForAmounts(String line) {
+    return line
+        .replaceAll(_dmyDateRegex, ' ')
+        .replaceAll(_ymdDateRegex, ' ')
+        .replaceAll(_timeRegex, ' ')
+        .replaceAll(_percentRegex, ' ')
+        .replaceAll(_unitRegex, ' ');
+  }
+
+  static bool _isExcludedLine(String upper) {
+    const blocked = [
+      'SUBTOTAL',
+      'SUB TOTAL',
+      'SUB-TOTAL',
+      'VUELTO',
+      'CAMBIO',
+      'EFECTIVO',
+      'OP. GRAVADA',
+      'OP. EXONERADA',
+      'OP. INAFECTA',
+      'EXONERADA',
+      'INAFECTA',
+      'GRAVADA',
+      'IGV',
+      'I.G.V',
+      'REDONDEO',
+      'TARIFA',
+      'SUBSIDIO',
+      'DESCUENTO',
+      'RESOLUCION',
+      'RESOLUCIÓN',
+      'PORCENTAJE',
+      'SALDO ANTERIOR',
+      'CONSUMO',
+      'LECTURA',
+      'ESTRUCTURA TARIFARIA',
+    ];
+    if (blocked.any(upper.contains)) return true;
+
+    // Evitar línea de efectivo recibido en boletas peruanas (ej. "SOLES 12.00")
+    final trimmed = upper.trim();
+    if (trimmed.startsWith('SOLES') && !trimmed.contains('TOTAL')) {
+      return true;
+    }
+    return false;
+  }
+
+  static int _totalLabelPriority(String upper) {
+    if (_isExcludedLine(upper)) return 0;
+
+    const tier1 = [
+      'IMPORTE TOTAL A PAGAR',
+      'MONTO TOTAL A PAGAR',
+      'TOTAL A PAGAR',
+      'NETO A PAGAR',
+      'TOTAL DEL MES',
+      'TOTAL RECIBO',
+      'TOTAL A CANCELAR',
+      'IMPORTE A PAGAR',
+      'TOTAL FACTURADO',
+    ];
+    if (tier1.any(upper.contains)) return 100;
+
+    const tier2 = [
+      'IMPORTE TOTAL',
+      'MONTO TOTAL',
+      'TOTAL GENERAL',
+      'TOTAL VENTA',
+      'TOTAL FACTURA',
+      'TOTAL BOLETA',
+      'TOTAL COMPROBANTE',
+      'VALOR TOTAL',
+    ];
+    if (tier2.any(upper.contains)) return 85;
+
+    if (upper.contains('TOTAL')) return 70;
+    return 0;
+  }
+
+  static (double, bool)? _extractLineAmount(String rawLine) {
+    final sanitized = _sanitizeForAmounts(rawLine);
+
+    final currMatches = _currencyAmountRegex.allMatches(sanitized).toList();
+    if (currMatches.isNotEmpty) {
+      final parsed = _parseNumber(currMatches.last.group(1)!);
+      if (parsed != null) return (parsed, true);
+    }
+
+    final plainMatches = _plainAmountRegex.allMatches(sanitized).toList();
+    if (plainMatches.isNotEmpty) {
+      final parsed = _parseNumber(plainMatches.last.group(1)!);
+      if (parsed != null) return (parsed, false);
+    }
+
+    return null;
+  }
+
   static double? _extractTotalAmount(List<String> lines) {
-    final amountRegex = RegExp(r'(?:S\/\.?|US\$|\$|€)?\s*([0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{2}|[0-9]+[.,][0-9]{2})');
+    final candidates = <_AmountCandidate>[];
 
-    double? labeledTotal;
     for (var i = 0; i < lines.length; i++) {
-      final upper = lines[i].toUpperCase();
-      final isTotalLine = (upper.contains('TOTAL') &&
-              !upper.contains('SUBTOTAL') &&
-              !upper.contains('SUB TOTAL') &&
-              !upper.contains('OP. GRAVADA') &&
-              !upper.contains('IGV')) ||
-          upper.contains('IMPORTE A PAGAR') ||
-          upper.contains('MONTO TOTAL') ||
-          upper.contains('NETO A PAGAR');
+      final line = lines[i];
+      final upper = line.toUpperCase();
+      final priority = _totalLabelPriority(upper);
 
-      if (!isTotalLine) continue;
+      if (priority > 0) {
+        final sameLine = _extractLineAmount(line);
+        if (sameLine != null) {
+          candidates.add(
+            _AmountCandidate(
+              amount: sameLine.$1,
+              priority: priority,
+              hasCurrency: sameLine.$2,
+              lineIndex: i,
+            ),
+          );
+          continue;
+        }
 
-      final matches = amountRegex.allMatches(lines[i]).toList();
-      if (matches.isNotEmpty) {
-        final parsed = _parseNumber(matches.last.group(1)!);
-        if (parsed != null) labeledTotal = parsed;
-      } else if (i + 1 < lines.length) {
-        final nextMatches = amountRegex.allMatches(lines[i + 1]).toList();
-        if (nextMatches.isNotEmpty) {
-          final parsed = _parseNumber(nextMatches.last.group(1)!);
-          if (parsed != null) labeledTotal = parsed;
+        // Si la etiqueta quedó sola, revisar las siguientes 1 o 2 líneas
+        for (var offset = 1; offset <= 2 && (i + offset) < lines.length; offset++) {
+          final nextLine = lines[i + offset];
+          if (_isExcludedLine(nextLine.toUpperCase())) break;
+          final nextMatch = _extractLineAmount(nextLine);
+          if (nextMatch != null) {
+            candidates.add(
+              _AmountCandidate(
+                amount: nextMatch.$1,
+                priority: priority - (offset * 3),
+                hasCurrency: nextMatch.$2,
+                lineIndex: i + offset,
+              ),
+            );
+            break;
+          }
+        }
+      } else if (!_isExcludedLine(upper)) {
+        // Detectar montos explícitos con moneda y asteriscos (ej. S/ ******135.10)
+        final sanitized = _sanitizeForAmounts(line);
+        final currMatches = _currencyAmountRegex.allMatches(sanitized).toList();
+        if (currMatches.isNotEmpty) {
+          final parsed = _parseNumber(currMatches.last.group(1)!);
+          if (parsed != null) {
+            final hasAsterisks = line.contains('*');
+            candidates.add(
+              _AmountCandidate(
+                amount: parsed,
+                priority: hasAsterisks ? 65 : 45,
+                hasCurrency: true,
+                lineIndex: i,
+              ),
+            );
+          }
         }
       }
     }
 
-    if (labeledTotal != null) return labeledTotal;
+    if (candidates.isNotEmpty) {
+      candidates.sort((a, b) {
+        final byPriority = b.priority.compareTo(a.priority);
+        if (byPriority != 0) return byPriority;
+        if (a.hasCurrency != b.hasCurrency) {
+          return b.hasCurrency ? 1 : -1;
+        }
+        return b.lineIndex.compareTo(a.lineIndex);
+      });
+      return candidates.first.amount;
+    }
 
-    // Respaldo: mayor importe con decimales presente en el comprobante
+    // Último respaldo: mayor importe decimal limpio fuera de fechas y tarifas
     double? maxDecimal;
     for (final line in lines) {
-      for (final match in amountRegex.allMatches(line)) {
+      final upper = line.toUpperCase();
+      if (_isExcludedLine(upper)) continue;
+      final sanitized = _sanitizeForAmounts(line);
+      for (final match in _plainAmountRegex.allMatches(sanitized)) {
         final parsed = _parseNumber(match.group(1)!);
         if (parsed != null && (maxDecimal == null || parsed > maxDecimal)) {
           maxDecimal = parsed;
@@ -291,6 +480,8 @@ class DocumentIntelligence {
         upper.contains('METRO') ||
         upper.contains('WONG') ||
         upper.contains('TAMBO') ||
+        upper.contains('MASS') ||
+        upper.contains('HARD DISCOUNT') ||
         upper.contains('POLLER') ||
         upper.contains('PANADER')) {
       return 'Alimentación';
@@ -299,6 +490,8 @@ class DocumentIntelligence {
         upper.contains('LUZ DEL SUR') ||
         upper.contains('PLUZ') ||
         upper.contains('SEDAPAL') ||
+        upper.contains('CALIDDA') ||
+        upper.contains('CÁLIDDA') ||
         upper.contains('CLARO') ||
         upper.contains('MOVISTAR') ||
         upper.contains('ENTEL') ||

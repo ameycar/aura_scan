@@ -15,7 +15,7 @@ class AuraDocument {
   final String id;
   final String title;
   final String category;
-  final String format; // 'PDF' o 'JPG'
+  final String format; // 'PDF', 'JPG' o 'PNG'
   final DateTime createdAt;
   final int pageCount;
   final int sizeBytes;
@@ -24,6 +24,7 @@ class AuraDocument {
   final List<String> sourcePagePaths;
 
   bool get isPdf => format.toUpperCase() == 'PDF';
+  bool get isPng => format.toUpperCase() == 'PNG';
 
   String get formattedSize {
     if (sizeBytes < 1024) return '$sizeBytes B';

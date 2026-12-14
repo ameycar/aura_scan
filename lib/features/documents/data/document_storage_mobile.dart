@@ -9,6 +9,14 @@ import '../models/aura_document.dart';
 class DocumentStorage {
   static const String _storageKey = 'aura_scan_documents_v1';
 
+  static String _extForFormat(String format) {
+    return switch (format.toUpperCase()) {
+      'PDF' => 'pdf',
+      'PNG' => 'png',
+      _ => 'jpg',
+    };
+  }
+
   static List<AuraDocument> loadDocumentsSync(SharedPreferences prefs) {
     final raw = prefs.getString(_storageKey);
     if (raw == null || raw.isEmpty) return [];
@@ -67,7 +75,7 @@ class DocumentStorage {
       await vaultDir.create(recursive: true);
     }
 
-    final ext = format.toUpperCase() == 'PDF' ? 'pdf' : 'jpg';
+    final ext = _extForFormat(format);
     final file = File('${vaultDir.path}/document.$ext');
     await file.writeAsBytes(fileBytes, flush: true);
 
@@ -109,7 +117,7 @@ class DocumentStorage {
       await vaultDir.create(recursive: true);
     }
 
-    final ext = document.format.toUpperCase() == 'PDF' ? 'pdf' : 'jpg';
+    final ext = _extForFormat(document.format);
     final file = File('${vaultDir.path}/document.$ext');
     await file.writeAsBytes(fileBytes, flush: true);
 
@@ -151,7 +159,7 @@ class DocumentStorage {
       await vaultDir.create(recursive: true);
     }
 
-    final ext = format.toUpperCase() == 'PDF' ? 'pdf' : 'jpg';
+    final ext = _extForFormat(format);
     final newFile = File('${vaultDir.path}/document.$ext');
 
     if (existing.filePath.isNotEmpty && existing.filePath != newFile.path) {

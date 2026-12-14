@@ -13,6 +13,7 @@ import '../intelligence/models/extracted_document_data.dart';
 import '../intelligence/services/document_intelligence.dart';
 import '../intelligence/services/ocr_engine.dart';
 import '../settings/providers/preferences_provider.dart';
+import 'perspective_crop_screen.dart';
 import 'services/document_processor.dart';
 import 'services/scanner_engine.dart';
 
@@ -36,7 +37,7 @@ class _EditablePage {
     required this.processedBytes,
   });
 
-  final Uint8List originalBytes;
+  Uint8List originalBytes;
   Uint8List processedBytes;
   ScanFilter filter = ScanFilter.original;
   int quarterTurns = 0;
@@ -121,7 +122,9 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
       _selectedCategory = _categories.contains(existing.category)
           ? existing.category
           : 'Otros';
-      _selectedFormat = existing.isPdf ? ExportFormat.pdf : ExportFormat.jpg;
+      _selectedFormat = existing.isPdf
+          ? ExportFormat.pdf
+          : (existing.isPng ? ExportFormat.png : ExportFormat.jpg);
       _titleController = TextEditingController(text: existing.title);
       _ocrText = existing.ocrText;
       if (_ocrText.isNotEmpty) {
@@ -155,7 +158,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
   Future<void> _initializeScanPipeline() async {
     if (!mounted || _pages.isEmpty) return;
 
-    // En escaneos nuevos aplicamos Magia Color automáticamente (quita sombras)
     if (!_isEditing) {
       setState(() => _isProcessing = true);
       try {
@@ -174,7 +176,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
       }
     }
 
-    // Correr OCR local sobre las páginas ya limpias para mayor precisión
     if (OcrEngine.supportsLocalOcr && _ocrText.isEmpty && mounted) {
       await _runLocalOcr();
     }
@@ -344,6 +345,62 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
     }
   }
 
+  Future<void> _cropCurrent() async {
+    if (_pages.isEmpty || _isProcessing || _isSaving) return;
+    final page = _pages[_currentIndex];
+
+    Uint8List inputForCrop = page.originalBytes;
+    if (page.quarterTurns != 0) {
+      setState(() => _isProcessing = true);
+      try {
+        inputForCrop = await DocumentProcessor.processPage(
+          originalBytes: page.originalBytes,
+          filter: ScanFilter.original,
+          quarterTurns: page.quarterTurns,
+          quality: 96,
+          maxDimension: 2000,
+        );
+      } finally {
+        if (mounted) setState(() => _isProcessing = false);
+      }
+    }
+
+    if (!mounted) return;
+    final croppedBytes = await Navigator.of(context).push<Uint8List>(
+      MaterialPageRoute(
+        builder: (_) => PerspectiveCropScreen(imageBytes: inputForCrop),
+      ),
+    );
+
+    if (croppedBytes == null || !mounted) return;
+
+    setState(() {
+      _isProcessing = true;
+      _comparingOriginal = false;
+    });
+    try {
+      final reprocessed = page.filter == ScanFilter.original
+          ? croppedBytes
+          : await DocumentProcessor.processPage(
+              originalBytes: croppedBytes,
+              filter: page.filter,
+              quarterTurns: 0,
+            );
+      if (!mounted) return;
+      setState(() {
+        page.originalBytes = croppedBytes;
+        page.quarterTurns = 0;
+        page.processedBytes = reprocessed;
+      });
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+
+    if (OcrEngine.supportsLocalOcr && mounted) {
+      await _runLocalOcr();
+    }
+  }
+
   Future<void> _addPages({required bool fromCamera}) async {
     if (_isProcessing || _isSaving) return;
     try {
@@ -451,11 +508,10 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
           ? 'Documento_AURA'
           : _titleController.text.trim();
       final formatLabel = _selectedFormat.fileFormat;
-      final pageCount = _selectedFormat == ExportFormat.jpg
-          ? 1
-          : (_selectedFormat == ExportFormat.idCardSinglePagePdf
-              ? 1
-              : _pages.length);
+      final isSinglePageExport = _selectedFormat == ExportFormat.jpg ||
+          _selectedFormat == ExportFormat.png ||
+          _selectedFormat == ExportFormat.idCardSinglePagePdf;
+      final pageCount = isSinglePageExport ? 1 : _pages.length;
 
       final existing = widget.args.existingDocument;
       final savedDoc = existing != null
@@ -503,6 +559,17 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
           await Printing.sharePdf(
             bytes: exportBytes,
             filename: '$safeName.pdf',
+          );
+        } else if (savedDoc.isPng) {
+          await Share.shareXFiles(
+            [
+              XFile.fromData(
+                exportBytes,
+                mimeType: 'image/png',
+                name: '$safeName.png',
+              ),
+            ],
+            text: savedDoc.title,
           );
         } else {
           await Share.shareXFiles(
@@ -658,7 +725,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                         ),
                       ),
                     ),
-                  // Botón Comparar (mantener presionado para ver original)
                   if (currentPage.filter != ScanFilter.original && !_isProcessing)
                     Positioned(
                       left: 10,
@@ -724,6 +790,12 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                           ),
                           const SizedBox(width: 6),
                         ],
+                        _FloatingToolButton(
+                          icon: Icons.crop_rounded,
+                          tooltip: 'Recortar bordes',
+                          onTap: _cropCurrent,
+                        ),
+                        const SizedBox(width: 6),
                         _FloatingToolButton(
                           icon: Icons.rotate_right_rounded,
                           tooltip: 'Rotar 90°',
@@ -907,7 +979,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                 ),
                 const SizedBox(height: 12),
 
-                // Tarjeta de Inteligencia Documental Local (OCR + Finanzas con confirmación)
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
