@@ -43,12 +43,13 @@ class _EditablePage {
     required this.processedBytes,
   });
 
-  Uint8List rawBytes; // Captura original (para efecto de revelación y "Comparar")
-  Uint8List originalBytes; // Base ya enderezada y recortada (sobre la cual se aplican filtros)
-  Uint8List processedBytes; // Resultado actual con filtro aplicado
+  Uint8List rawBytes;
+  Uint8List originalBytes;
+  Uint8List processedBytes;
   ScanFilter filter = ScanFilter.original;
   int quarterTurns = 0;
   double correctedSkewDeg = 0.0;
+  bool didPerspectiveWarp = false;
 }
 
 class ScanReviewScreen extends ConsumerStatefulWidget {
@@ -196,14 +197,15 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
           if (!mounted) return;
 
           final cleaned = await DocumentProcessor.processPage(
-            originalBytes: straightened,
+            originalBytes: straightened.bytes,
             filter: ScanFilter.magicColor,
             quarterTurns: page.quarterTurns,
           );
           if (!mounted) return;
 
-          page.originalBytes = straightened;
-          page.correctedSkewDeg = skewDeg;
+          page.originalBytes = straightened.bytes;
+          page.didPerspectiveWarp = straightened.didPerspectiveWarp;
+          page.correctedSkewDeg = straightened.correctedSkewDeg;
           page.filter = ScanFilter.magicColor;
           page.processedBytes = cleaned;
         }
@@ -500,6 +502,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
         page.originalBytes = croppedBytes;
         page.quarterTurns = 0;
         page.correctedSkewDeg = 0.0;
+        page.didPerspectiveWarp = true;
         page.processedBytes = reprocessed;
         _sweepTrigger++;
       });
@@ -526,8 +529,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
     if (redactedBytes == null || !mounted) return;
 
-    // Quemamos la censura en todas las capas para que los datos ocultos
-    // no reaparezcan al comparar o cambiar de filtro.
     setState(() {
       _comparingOriginal = false;
       page.rawBytes = redactedBytes;
@@ -576,20 +577,21 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
           if (!mounted) return;
 
           final cleaned = targetFilter == ScanFilter.original
-              ? straightened
+              ? straightened.bytes
               : await DocumentProcessor.processPage(
-                  originalBytes: straightened,
+                  originalBytes: straightened.bytes,
                   filter: targetFilter,
                   quarterTurns: 0,
                 );
           if (!mounted) return;
           final page = _EditablePage(
             rawBytes: bytes,
-            originalBytes: straightened,
+            originalBytes: straightened.bytes,
             processedBytes: cleaned,
           )
             ..filter = targetFilter
-            ..correctedSkewDeg = skewDeg;
+            ..didPerspectiveWarp = straightened.didPerspectiveWarp
+            ..correctedSkewDeg = straightened.correctedSkewDeg;
           _pages.add(page);
         }
         if (mounted) {
@@ -831,6 +833,12 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
     final radarDateLabel =
         '${_radarDueDate.day.toString().padLeft(2, '0')}/${_radarDueDate.month.toString().padLeft(2, '0')}/${_radarDueDate.year}';
 
+    final statusBadgeText = currentPage.didPerspectiveWarp
+        ? 'Perspectiva ajustada'
+        : (currentPage.correctedSkewDeg.abs() >= 0.7
+            ? 'Enderezado ${currentPage.correctedSkewDeg.abs().toStringAsFixed(1)}°'
+            : null);
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -855,9 +863,9 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
             flex: 4,
             child: Container(
               width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
               decoration: BoxDecoration(
-                color: colors.surface,
+                color: const Color(0xFF111827),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: colors.border),
               ),
@@ -866,14 +874,17 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                   Positioned.fill(
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(13),
-                      child: ScanSweepPreview(
-                        beforeBytes: beforeBytes,
-                        afterBytes: currentPage.processedBytes,
-                        isProcessing: _isProcessing,
-                        sweepTrigger: _sweepTrigger,
-                        comparingOriginal: _comparingOriginal,
-                        accentColor: sweepColor,
-                        statusLabel: _processingStatus,
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: ScanSweepPreview(
+                          beforeBytes: beforeBytes,
+                          afterBytes: currentPage.processedBytes,
+                          isProcessing: _isProcessing,
+                          sweepTrigger: _sweepTrigger,
+                          comparingOriginal: _comparingOriginal,
+                          accentColor: sweepColor,
+                          statusLabel: _processingStatus,
+                        ),
                       ),
                     ),
                   ),
@@ -887,7 +898,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.black.withAlpha(190),
+                          color: Colors.black.withAlpha(200),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: const Text(
@@ -900,8 +911,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                         ),
                       ),
                     )
-                  else if (!_isProcessing &&
-                      currentPage.correctedSkewDeg.abs() >= 0.7)
+                  else if (!_isProcessing && statusBadgeText != null)
                     Positioned(
                       left: 10,
                       top: 10,
@@ -911,7 +921,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.black.withAlpha(180),
+                          color: Colors.black.withAlpha(185),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
                             color: sweepColor.withAlpha(140),
@@ -927,7 +937,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              'Enderezado ${currentPage.correctedSkewDeg.abs().toStringAsFixed(1)}°',
+                              statusBadgeText,
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 10.5,
@@ -938,10 +948,20 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                         ),
                       ),
                     ),
+                ],
+              ),
+            ),
+          ),
+
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
                   if (currentPage.filter != ScanFilter.original && !_isProcessing)
-                    Positioned(
-                      left: 10,
-                      bottom: 10,
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
                       child: GestureDetector(
                         onTapDown: (_) =>
                             setState(() => _comparingOriginal = true),
@@ -950,27 +970,36 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                         onTapCancel: () =>
                             setState(() => _comparingOriginal = false),
                         child: Container(
-                          height: 38,
+                          height: 36,
                           padding: const EdgeInsets.symmetric(horizontal: 11),
                           decoration: BoxDecoration(
                             color: _comparingOriginal
                                 ? colors.accent
-                                : Colors.black.withAlpha(175),
+                                : colors.surface,
                             borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: _comparingOriginal
+                                  ? colors.accent
+                                  : colors.border,
+                            ),
                           ),
-                          child: const Row(
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
                                 Icons.compare_rounded,
-                                size: 17,
-                                color: Colors.white,
+                                size: 16,
+                                color: _comparingOriginal
+                                    ? colors.onAccent
+                                    : colors.textPrimary,
                               ),
-                              SizedBox(width: 5),
+                              const SizedBox(width: 5),
                               Text(
                                 'Comparar',
                                 style: TextStyle(
-                                  color: Colors.white,
+                                  color: _comparingOriginal
+                                      ? colors.onAccent
+                                      : colors.textPrimary,
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -980,55 +1009,47 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                         ),
                       ),
                     ),
-                  Positioned(
-                    right: 10,
-                    bottom: 10,
-                    child: Row(
-                      children: [
-                        if (_pages.length > 1) ...[
-                          _FloatingToolButton(
-                            icon: Icons.arrow_back_rounded,
-                            tooltip: 'Mover antes',
-                            onTap: _currentIndex > 0
-                                ? () => _moveCurrentPage(-1)
-                                : null,
-                          ),
-                          const SizedBox(width: 6),
-                          _FloatingToolButton(
-                            icon: Icons.arrow_forward_rounded,
-                            tooltip: 'Mover después',
-                            onTap: _currentIndex < _pages.length - 1
-                                ? () => _moveCurrentPage(1)
-                                : null,
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        _FloatingToolButton(
-                          icon: Icons.privacy_tip_outlined,
-                          tooltip: 'Censurar datos (AURA PRIVACY)',
-                          onTap: _redactCurrent,
-                        ),
-                        const SizedBox(width: 6),
-                        _FloatingToolButton(
-                          icon: Icons.crop_rounded,
-                          tooltip: 'Recortar bordes',
-                          onTap: _cropCurrent,
-                        ),
-                        const SizedBox(width: 6),
-                        _FloatingToolButton(
-                          icon: Icons.rotate_right_rounded,
-                          tooltip: 'Rotar 90°',
-                          onTap: _rotateCurrent,
-                        ),
-                        const SizedBox(width: 6),
-                        _FloatingToolButton(
-                          icon: Icons.delete_outline_rounded,
-                          tooltip: 'Eliminar página',
-                          isDanger: true,
-                          onTap: _deleteCurrentPage,
-                        ),
-                      ],
+                  _ToolbarChipButton(
+                    icon: Icons.privacy_tip_outlined,
+                    label: 'Censurar',
+                    onTap: _redactCurrent,
+                  ),
+                  const SizedBox(width: 6),
+                  _ToolbarChipButton(
+                    icon: Icons.crop_rounded,
+                    label: 'Recortar',
+                    onTap: _cropCurrent,
+                  ),
+                  const SizedBox(width: 6),
+                  _ToolbarChipButton(
+                    icon: Icons.rotate_right_rounded,
+                    label: 'Rotar',
+                    onTap: _rotateCurrent,
+                  ),
+                  if (_pages.length > 1) ...[
+                    const SizedBox(width: 6),
+                    _ToolbarIconButton(
+                      icon: Icons.arrow_back_rounded,
+                      tooltip: 'Mover antes',
+                      onTap: _currentIndex > 0
+                          ? () => _moveCurrentPage(-1)
+                          : null,
                     ),
+                    const SizedBox(width: 6),
+                    _ToolbarIconButton(
+                      icon: Icons.arrow_forward_rounded,
+                      tooltip: 'Mover después',
+                      onTap: _currentIndex < _pages.length - 1
+                          ? () => _moveCurrentPage(1)
+                          : null,
+                    ),
+                  ],
+                  const SizedBox(width: 6),
+                  _ToolbarIconButton(
+                    icon: Icons.delete_outline_rounded,
+                    tooltip: 'Eliminar página',
+                    isDanger: true,
+                    onTap: _deleteCurrentPage,
                   ),
                 ],
               ),
@@ -1104,13 +1125,13 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
             ),
 
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Row(
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(46),
+                      minimumSize: const Size.fromHeight(44),
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                     ),
                     onPressed: (_isSaving || _isProcessing)
@@ -1129,7 +1150,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                 Expanded(
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(46),
+                      minimumSize: const Size.fromHeight(44),
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                     ),
                     onPressed: (_isSaving || _isProcessing)
@@ -1682,8 +1703,56 @@ class _InfoTag extends StatelessWidget {
   }
 }
 
-class _FloatingToolButton extends StatelessWidget {
-  const _FloatingToolButton({
+class _ToolbarChipButton extends StatelessWidget {
+  const _ToolbarChipButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.auraColors;
+    return Material(
+      color: colors.surface,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: colors.border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: colors.textPrimary),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: colors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolbarIconButton extends StatelessWidget {
+  const _ToolbarIconButton({
     required this.icon,
     required this.tooltip,
     required this.onTap,
@@ -1699,24 +1768,28 @@ class _FloatingToolButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.auraColors;
     final enabled = onTap != null;
+    final fgColor = isDanger
+        ? colors.danger
+        : (enabled ? colors.textPrimary : colors.textSecondary.withAlpha(110));
+
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: isDanger
-            ? colors.danger.withAlpha(220)
-            : Colors.black.withAlpha(175),
+        color: isDanger ? colors.danger.withAlpha(24) : colors.surface,
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(10),
-          child: SizedBox(
-            width: 38,
-            height: 38,
-            child: Icon(
-              icon,
-              size: 20,
-              color: enabled ? Colors.white : Colors.white38,
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: isDanger ? colors.danger.withAlpha(90) : colors.border,
+              ),
             ),
+            child: Icon(icon, size: 18, color: fgColor),
           ),
         ),
       ),
