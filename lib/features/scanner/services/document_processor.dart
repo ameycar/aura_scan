@@ -275,15 +275,39 @@ List<double>? _detectPaperQuadCorners(
   int h,
   double centerLum,
 ) {
-  if (w < 80 || h < 80 || centerLum < 115.0) return null;
+  if (w < 120 || h < 120 || centerLum < 120.0) return null;
 
-  final darkThresh = math.min(102.0, centerLum * 0.58);
+  // Umbral estricto: solo detecta fondo oscuro real (mesa), nunca papel sombreado
+  final darkThresh = math.min(82.0, centerLum * 0.46);
   const bands = 24;
+
+  // Verificar primero que realmente exista borde oscuro en la periferia de la foto
+  bool hasDarkOuterBorder() {
+    var darkEdges = 0;
+    final stepY = math.max(1, h ~/ 40);
+    var leftDark = 0;
+    var rightDark = 0;
+    var samplesY = 0;
+    for (var y = (h * 0.12).floor(); y < (h * 0.88).floor(); y += stepY) {
+      final lIdx = (y * w + 2) * 3;
+      final rIdx = (y * w + (w - 3)) * 3;
+      final lMax = math.max(rgb[lIdx], math.max(rgb[lIdx + 1], rgb[lIdx + 2]));
+      final rMax = math.max(rgb[rIdx], math.max(rgb[rIdx + 1], rgb[rIdx + 2]));
+      if (lMax < darkThresh) leftDark++;
+      if (rMax < darkThresh) rightDark++;
+      samplesY++;
+    }
+    if (samplesY > 0 && (leftDark / samplesY) >= 0.45) darkEdges++;
+    if (samplesY > 0 && (rightDark / samplesY) >= 0.45) darkEdges++;
+    return darkEdges >= 1;
+  }
+
+  if (!hasDarkOuterBorder()) return null;
 
   double? findEdgeX(int y0, int y1, {required bool fromLeft}) {
     final samples = <double>[];
     final xStart = fromLeft ? 0 : w - 1;
-    final xEnd = fromLeft ? (w * 0.45).floor() : (w * 0.55).ceil();
+    final xEnd = fromLeft ? (w * 0.42).floor() : (w * 0.58).ceil();
     final stepX = fromLeft ? 1 : -1;
 
     for (var b = 0; b < bands; b++) {
@@ -306,7 +330,7 @@ List<double>? _detectPaperQuadCorners(
       }
     }
 
-    if (samples.length < 10) return null;
+    if (samples.length < 12) return null;
     samples.sort();
     return samples[samples.length ~/ 2];
   }
@@ -314,7 +338,7 @@ List<double>? _detectPaperQuadCorners(
   double? findEdgeY(int x0, int x1, {required bool fromTop}) {
     final samples = <double>[];
     final yStart = fromTop ? 0 : h - 1;
-    final yEnd = fromTop ? (h * 0.35).floor() : (h * 0.65).ceil();
+    final yEnd = fromTop ? (h * 0.30).floor() : (h * 0.70).ceil();
     final stepY = fromTop ? 1 : -1;
 
     for (var b = 0; b < bands; b++) {
@@ -337,7 +361,7 @@ List<double>? _detectPaperQuadCorners(
       }
     }
 
-    if (samples.length < 10) return null;
+    if (samples.length < 12) return null;
     samples.sort();
     return samples[samples.length ~/ 2];
   }
@@ -362,36 +386,35 @@ List<double>? _detectPaperQuadCorners(
   final topY = findEdgeY(midLeftX, midRightX, fromTop: true) ?? 0.0;
   final botY = findEdgeY(midLeftX, midRightX, fromTop: false) ?? (h - 1.0);
 
-  final tlY = topY;
-  final trY = topY;
-  final blY = botY;
-  final brY = botY;
-
   final spanTop = trX - tlX;
   final spanBot = brX - blX;
   final spanH = botY - topY;
-  if (spanTop < w * 0.25 || spanBot < w * 0.25 || spanH < h * 0.45) {
+  if (spanTop < w * 0.30 || spanBot < w * 0.30 || spanH < h * 0.55) {
     return null;
   }
 
+  final minSkewPx = math.max(14.0, w * 0.022);
+  final minMarginPx = math.max(16.0, w * 0.025);
   final hasPerspectiveSkew =
-      (tlX - blX).abs() >= 6.0 || (trX - brX).abs() >= 6.0;
-  final hasSideMargin =
-      tlX > 4.0 || blX > 4.0 || trX < w - 5.0 || brX < w - 5.0;
+      (tlX - blX).abs() >= minSkewPx || (trX - brX).abs() >= minSkewPx;
+  final hasSignificantMargin = tlX >= minMarginPx ||
+      blX >= minMarginPx ||
+      trX <= (w - 1 - minMarginPx) ||
+      brX <= (w - 1 - minMarginPx);
 
-  if (!hasPerspectiveSkew && !hasSideMargin) {
+  if (!hasPerspectiveSkew && !hasSignificantMargin) {
     return null;
   }
 
   return <double>[
     (tlX / (w - 1)).clamp(0.0, 1.0),
-    (tlY / (h - 1)).clamp(0.0, 1.0),
+    (topY / (h - 1)).clamp(0.0, 1.0),
     (trX / (w - 1)).clamp(0.0, 1.0),
-    (trY / (h - 1)).clamp(0.0, 1.0),
+    (topY / (h - 1)).clamp(0.0, 1.0),
     (brX / (w - 1)).clamp(0.0, 1.0),
-    (brY / (h - 1)).clamp(0.0, 1.0),
+    (botY / (h - 1)).clamp(0.0, 1.0),
     (blX / (w - 1)).clamp(0.0, 1.0),
-    (blY / (h - 1)).clamp(0.0, 1.0),
+    (botY / (h - 1)).clamp(0.0, 1.0),
   ];
 }
 
@@ -580,7 +603,7 @@ Uint8List _warpQuadWithRgb(
     }
   }
 
-  return Uint8List.fromList(img.encodeJpg(output, quality: 95));
+  return Uint8List.fromList(img.encodeJpg(output, quality: 96));
 }
 
 StraightenResult _straightenAndTrimIsolate(_StraightenTrimTask task) {
@@ -624,7 +647,7 @@ StraightenResult _straightenAndTrimIsolate(_StraightenTrimTask task) {
   final bgB = bgInfo.$3;
   final centerLum = bgInfo.$4;
 
-  // 1. Intento de auto-estirado de 4 esquinas para boletas y hojas con trapecio
+  // 1. Solo auto-estirar 4 esquinas si hay borde oscuro de mesa evidente
   final quad = _detectPaperQuadCorners(rgb, w, h, centerLum);
   if (quad != null) {
     final warped = _warpQuadWithRgb(rgb, w, h, quad, task.maxDimension);
@@ -642,7 +665,7 @@ StraightenResult _straightenAndTrimIsolate(_StraightenTrimTask task) {
 
   // 2. Rotación por ángulo de líneas con relleno del color real del papel
   final angleDeg = task.skewAngleDeg;
-  if (angleDeg.abs() >= 0.7 && angleDeg.abs() <= 24.0) {
+  if (angleDeg.abs() >= 1.0 && angleDeg.abs() <= 24.0) {
     final theta = -angleDeg * (math.pi / 180.0);
     final cosT = math.cos(theta);
     final sinT = math.sin(theta);
@@ -717,41 +740,41 @@ StraightenResult _straightenAndTrimIsolate(_StraightenTrimTask task) {
     appliedAngle = angleDeg;
   }
 
-  // 3. Recorte inteligente de bordes oscuros de mesa/escáner tras enderezar
+  // 3. Recorte estricto de franjas negras externas (solo si son oscuras reales)
   var cropL = 0;
   var cropR = w - 1;
   var cropT = 0;
   var cropB = h - 1;
 
-  if (centerLum > 110.0) {
-    final darkThresh = math.min(96.0, centerLum * 0.56);
-    final maxTrimX = (w * 0.16).floor();
-    final maxTrimY = (h * 0.10).floor();
+  if (centerLum > 120.0) {
+    final darkThresh = math.min(78.0, centerLum * 0.44);
+    final maxTrimX = (w * 0.14).floor();
+    final maxTrimY = (h * 0.08).floor();
 
     bool isDarkCol(int x) {
       var dark = 0;
       var total = 0;
-      final stepY = math.max(1, h ~/ 120);
+      final stepY = math.max(1, h ~/ 100);
       for (var y = 0; y < h; y += stepY) {
         final idx = (y * w + x) * 3;
         final maxC = math.max(rgb[idx], math.max(rgb[idx + 1], rgb[idx + 2]));
         if (maxC < darkThresh) dark++;
         total++;
       }
-      return total > 0 && (dark / total) >= 0.40;
+      return total > 0 && (dark / total) >= 0.55;
     }
 
     bool isDarkRow(int y) {
       var dark = 0;
       var total = 0;
-      final stepX = math.max(1, w ~/ 120);
+      final stepX = math.max(1, w ~/ 100);
       for (var x = 0; x < w; x += stepX) {
         final idx = (y * w + x) * 3;
         final maxC = math.max(rgb[idx], math.max(rgb[idx + 1], rgb[idx + 2]));
         if (maxC < darkThresh) dark++;
         total++;
       }
-      return total > 0 && (dark / total) >= 0.40;
+      return total > 0 && (dark / total) >= 0.55;
     }
 
     while (cropL < maxTrimX && isDarkCol(cropL)) {
@@ -770,7 +793,7 @@ StraightenResult _straightenAndTrimIsolate(_StraightenTrimTask task) {
     if (cropL > 0 || cropR < w - 1 || cropT > 0 || cropB < h - 1) {
       final newW = cropR - cropL + 1;
       final newH = cropB - cropT + 1;
-      if (newW >= (w * 0.68) && newH >= (h * 0.75)) {
+      if (newW >= (w * 0.72) && newH >= (h * 0.78)) {
         changed = true;
       } else {
         cropL = 0;
@@ -802,7 +825,7 @@ StraightenResult _straightenAndTrimIsolate(_StraightenTrimTask task) {
   }
 
   return StraightenResult(
-    bytes: Uint8List.fromList(img.encodeJpg(outImg, quality: 95)),
+    bytes: Uint8List.fromList(img.encodeJpg(outImg, quality: 96)),
     didPerspectiveWarp: false,
     correctedSkewDeg: appliedAngle,
   );
@@ -837,7 +860,7 @@ img.Image _applyDocumentScannerEnhancement(
       if (sampleY && (x & 3) == 0) {
         final maxC = math.max(r, math.max(g, b));
         final minC = math.min(r, math.min(g, b));
-        if (maxC >= 120 && (maxC - minC) <= 34) {
+        if (maxC >= 115 && (maxC - minC) <= 36) {
           sumPaperR += r;
           sumPaperG += g;
           sumPaperB += b;
@@ -847,6 +870,7 @@ img.Image _applyDocumentScannerEnhancement(
     }
   }
 
+  // Balance de blancos suave para neutralizar luz cálida o azulada del papel
   var wbR = 1.0;
   var wbG = 1.0;
   var wbB = 1.0;
@@ -862,7 +886,9 @@ img.Image _applyDocumentScannerEnhancement(
     }
   }
 
-  const gridMaxSide = 112;
+  // Mapa de iluminación local usando percentil 88 (evita picos de ruido y
+  // coloca el papel real de forma uniforme en 248..255 sin comerse la tinta).
+  const gridMaxSide = 96;
   final int bgW;
   final int bgH;
   if (w >= h) {
@@ -875,18 +901,19 @@ img.Image _applyDocumentScannerEnhancement(
 
   final rawBg = Float32List(bgW * bgH);
   var globalMaxBg = 0.0;
+  final cellValues = <double>[];
 
   for (var by = 0; by < bgH; by++) {
     final y0 = (by * h / bgH).floor();
     final y1 = math.max(y0 + 1, ((by + 1) * h / bgH).floor());
-    final stepY = math.max(1, (y1 - y0) ~/ 4);
+    final stepY = math.max(1, (y1 - y0) ~/ 5);
 
     for (var bx = 0; bx < bgW; bx++) {
       final x0 = (bx * w / bgW).floor();
       final x1 = math.max(x0 + 1, ((bx + 1) * w / bgW).floor());
-      final stepX = math.max(1, (x1 - x0) ~/ 4);
+      final stepX = math.max(1, (x1 - x0) ~/ 5);
 
-      var maxV = 0.0;
+      cellValues.clear();
       for (var y = y0; y < y1; y += stepY) {
         final row = y * w;
         for (var x = x0; x < x1; x += stepX) {
@@ -894,12 +921,18 @@ img.Image _applyDocumentScannerEnhancement(
           final r = srcRgb[idx] * wbR;
           final g = srcRgb[idx + 1] * wbG;
           final b = srcRgb[idx + 2] * wbB;
-          final v = math.max(r, math.max(g, b));
-          if (v > maxV) maxV = v;
+          cellValues.add(math.max(r, math.max(g, b)));
         }
       }
-      rawBg[by * bgW + bx] = maxV;
-      if (maxV > globalMaxBg) globalMaxBg = maxV;
+
+      double bgEst = 180.0;
+      if (cellValues.isNotEmpty) {
+        cellValues.sort();
+        final pIdx = ((cellValues.length - 1) * 0.88).round();
+        bgEst = cellValues[pIdx];
+      }
+      rawBg[by * bgW + bx] = bgEst;
+      if (bgEst > globalMaxBg) globalMaxBg = bgEst;
     }
   }
 
@@ -907,7 +940,7 @@ img.Image _applyDocumentScannerEnhancement(
   bgMap = _boxBlurScalarSeparable(bgMap, bgW, bgH, 2);
   bgMap = _boxBlurScalarSeparable(bgMap, bgW, bgH, 1);
 
-  final minAllowedBg = math.max(46.0, globalMaxBg * 0.28);
+  final minAllowedBg = math.max(48.0, globalMaxBg * 0.30);
   for (var i = 0; i < bgMap.length; i++) {
     if (bgMap[i] < minAllowedBg) bgMap[i] = minAllowedBg;
   }
@@ -939,7 +972,9 @@ img.Image _applyDocumentScannerEnhancement(
           bgMap[y1 * bgW + x1] * (dx * dy);
 
       final pIdx = (rowOffset + x) * 3;
-      final gain = 255.0 / bgVal;
+      // Ganancia ligera (258/bgVal) para que el papel llegue a blanco limpio
+      // sin sacrificar trazos claros de tinta térmica.
+      final gain = 258.0 / bgVal;
       var nr = (srcRgb[pIdx] * wbR * gain).clamp(0.0, 255.0);
       var ng = (srcRgb[pIdx + 1] * wbG * gain).clamp(0.0, 255.0);
       var nb = (srcRgb[pIdx + 2] * wbB * gain).clamp(0.0, 255.0);
@@ -950,44 +985,46 @@ img.Image _applyDocumentScannerEnhancement(
 
       switch (filter) {
         case ScanFilter.magicColor:
+          // Curva suave de alto contraste: preserva el 100 % de trazos finos
+          // (whitePoint 238 en vez de 202) y oscurece letras con gamma 3.6.
           final colorWeight = ((sat - 0.14) / 0.18).clamp(0.0, 1.0);
           final paperWeight = 1.0 - colorWeight;
 
-          final pR = _applyLevels(nr, 88.0, 202.0, 1.48);
-          final pG = _applyLevels(ng, 88.0, 202.0, 1.48);
-          final pB = _applyLevels(nb, 88.0, 202.0, 1.48);
+          final pR = _applyLevels(nr, 26.0, 238.0, 3.60);
+          final pG = _applyLevels(ng, 26.0, 238.0, 3.60);
+          final pB = _applyLevels(nb, 26.0, 238.0, 3.60);
 
-          var cR = _applyLevels(nr, 20.0, 232.0, 1.12);
-          var cG = _applyLevels(ng, 20.0, 232.0, 1.12);
-          var cB = _applyLevels(nb, 20.0, 232.0, 1.12);
+          var cR = _applyLevels(nr, 16.0, 244.0, 1.35);
+          var cG = _applyLevels(ng, 16.0, 244.0, 1.35);
+          var cB = _applyLevels(nb, 16.0, 244.0, 1.35);
           final cLum = 0.299 * cR + 0.587 * cG + 0.114 * cB;
-          cR = (cLum + (cR - cLum) * 1.24).clamp(0.0, 255.0);
-          cG = (cLum + (cG - cLum) * 1.24).clamp(0.0, 255.0);
-          cB = (cLum + (cB - cLum) * 1.24).clamp(0.0, 255.0);
+          cR = (cLum + (cR - cLum) * 1.20).clamp(0.0, 255.0);
+          cG = (cLum + (cG - cLum) * 1.20).clamp(0.0, 255.0);
+          cB = (cLum + (cB - cLum) * 1.20).clamp(0.0, 255.0);
 
           nr = pR * paperWeight + cR * colorWeight;
           ng = pG * paperWeight + cG * colorWeight;
           nb = pB * paperWeight + cB * colorWeight;
           break;
         case ScanFilter.noShadows:
-          nr = _applyLevels(nr, 32.0, 218.0, 1.22);
-          ng = _applyLevels(ng, 32.0, 218.0, 1.22);
-          nb = _applyLevels(nb, 32.0, 218.0, 1.22);
+          nr = _applyLevels(nr, 14.0, 245.0, 1.65);
+          ng = _applyLevels(ng, 14.0, 245.0, 1.65);
+          nb = _applyLevels(nb, 14.0, 245.0, 1.65);
           final lum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
-          nr = (lum + (nr - lum) * 1.12).clamp(0.0, 255.0);
-          ng = (lum + (ng - lum) * 1.12).clamp(0.0, 255.0);
-          nb = (lum + (nb - lum) * 1.12).clamp(0.0, 255.0);
+          nr = (lum + (nr - lum) * 1.08).clamp(0.0, 255.0);
+          ng = (lum + (ng - lum) * 1.08).clamp(0.0, 255.0);
+          nb = (lum + (nb - lum) * 1.08).clamp(0.0, 255.0);
           break;
         case ScanFilter.grayscalePro:
           final lum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
-          final v = _applyLevels(lum, 76.0, 204.0, 1.40);
+          final v = _applyLevels(lum, 28.0, 238.0, 3.50);
           nr = v;
           ng = v;
           nb = v;
           break;
         case ScanFilter.blackAndWhite:
           final lum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
-          final v = _applyLevels(lum, 126.0, 198.0, 1.65);
+          final v = _applyLevels(lum, 62.0, 230.0, 4.00);
           nr = v;
           ng = v;
           nb = v;
@@ -1002,19 +1039,19 @@ img.Image _applyDocumentScannerEnhancement(
     }
   }
 
+  // Enfoque suave con umbral (coring): afila texto y QR sin pixelar ni
+  // amplificar ruido en el papel blanco.
   final double sharpAmount = switch (filter) {
-    ScanFilter.magicColor => 0.85,
-    ScanFilter.noShadows => 0.45,
-    ScanFilter.grayscalePro => 0.75,
-    ScanFilter.blackAndWhite => 0.85,
+    ScanFilter.magicColor => 0.38,
+    ScanFilter.noShadows => 0.24,
+    ScanFilter.grayscalePro => 0.40,
+    ScanFilter.blackAndWhite => 0.44,
     ScanFilter.original => 0.0,
   };
+  const double sharpThreshold = 7.0;
 
   final result = img.Image(width: w, height: h);
   final stride = w * 3;
-  final deepenInk = filter == ScanFilter.magicColor ||
-      filter == ScanFilter.grayscalePro ||
-      filter == ScanFilter.blackAndWhite;
 
   for (var y = 0; y < h; y++) {
     final rowOffset = y * stride;
@@ -1069,40 +1106,29 @@ img.Image _applyDocumentScannerEnhancement(
               enhancedRgb[dr + 2]) /
           12.0;
 
-      var cR = enhancedRgb[idx].toDouble();
-      var cG = enhancedRgb[idx + 1].toDouble();
-      var cB = enhancedRgb[idx + 2].toDouble();
+      final cR = enhancedRgb[idx].toDouble();
+      final cG = enhancedRgb[idx + 1].toDouble();
+      final cB = enhancedRgb[idx + 2].toDouble();
 
-      if (deepenInk) {
-        final minNR = math.min(
-          cR,
-          math.min(
-            math.min(enhancedRgb[l].toDouble(), enhancedRgb[r].toDouble()),
-            math.min(enhancedRgb[u].toDouble(), enhancedRgb[d].toDouble()),
-          ),
-        );
-        final minNG = math.min(
-          cG,
-          math.min(
-            math.min(enhancedRgb[l + 1].toDouble(), enhancedRgb[r + 1].toDouble()),
-            math.min(enhancedRgb[u + 1].toDouble(), enhancedRgb[d + 1].toDouble()),
-          ),
-        );
-        final minNB = math.min(
-          cB,
-          math.min(
-            math.min(enhancedRgb[l + 2].toDouble(), enhancedRgb[r + 2].toDouble()),
-            math.min(enhancedRgb[u + 2].toDouble(), enhancedRgb[d + 2].toDouble()),
-          ),
-        );
-        cR = cR * 0.65 + minNR * 0.35;
-        cG = cG * 0.65 + minNG * 0.35;
-        cB = cB * 0.65 + minNB * 0.35;
-      }
+      final diffR = cR - avgR;
+      final diffG = cG - avgG;
+      final diffB = cB - avgB;
 
-      final outR = (cR + (cR - avgR) * sharpAmount).round().clamp(0, 255);
-      final outG = (cG + (cG - avgG) * sharpAmount).round().clamp(0, 255);
-      final outB = (cB + (cB - avgB) * sharpAmount).round().clamp(0, 255);
+      final outR = (diffR.abs() > sharpThreshold
+              ? cR + diffR * sharpAmount
+              : cR)
+          .round()
+          .clamp(0, 255);
+      final outG = (diffG.abs() > sharpThreshold
+              ? cG + diffG * sharpAmount
+              : cG)
+          .round()
+          .clamp(0, 255);
+      final outB = (diffB.abs() > sharpThreshold
+              ? cB + diffB * sharpAmount
+              : cB)
+          .round()
+          .clamp(0, 255);
 
       result.setPixelRgb(x, y, outR, outG, outB);
     }
@@ -1187,7 +1213,7 @@ class DocumentProcessor {
   static Future<StraightenResult> straightenAndTrim({
     required Uint8List bytes,
     required double skewAngleDeg,
-    int maxDimension = 1800,
+    int maxDimension = 2200,
   }) {
     return compute(
       _straightenAndTrimIsolate,
@@ -1203,8 +1229,8 @@ class DocumentProcessor {
     required Uint8List originalBytes,
     required ScanFilter filter,
     required int quarterTurns,
-    int quality = 90,
-    int maxDimension = 1650,
+    int quality = 94,
+    int maxDimension = 2200,
   }) {
     return compute(
       _processImageIsolate,
@@ -1221,7 +1247,7 @@ class DocumentProcessor {
   static Future<Uint8List> cropPerspective({
     required Uint8List bytes,
     required List<double> normalizedCorners,
-    int maxDimension = 1800,
+    int maxDimension = 2200,
   }) {
     return compute(
       _cropPerspectiveIsolate,
@@ -1328,12 +1354,12 @@ class DocumentProcessor {
     if (format == ExportFormat.png) {
       var pngBytes = await compute(
         _encodePngIsolate,
-        _EncodePngTask(bytes: processedPages.first, maxDimension: 1800),
+        _EncodePngTask(bytes: processedPages.first, maxDimension: 2000),
       );
       if (maxBytes == null || pngBytes.length <= maxBytes) {
         return pngBytes;
       }
-      const dims = [1400, 1150, 920, 720];
+      const dims = [1500, 1200, 960, 740];
       for (final dim in dims) {
         pngBytes = await compute(
           _encodePngIsolate,
@@ -1351,10 +1377,10 @@ class DocumentProcessor {
       }
 
       const steps = [
-        (72, 1500),
-        (56, 1250),
-        (42, 1000),
-        (30, 820),
+        (74, 1600),
+        (58, 1300),
+        (44, 1050),
+        (32, 840),
       ];
       for (final step in steps) {
         jpgBytes = await processPage(
@@ -1380,10 +1406,10 @@ class DocumentProcessor {
     }
 
     const steps = [
-      (70, 1450),
-      (54, 1200),
-      (40, 960),
-      (28, 780),
+      (72, 1550),
+      (56, 1250),
+      (42, 980),
+      (30, 800),
     ];
 
     for (final step in steps) {
