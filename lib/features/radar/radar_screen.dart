@@ -35,7 +35,7 @@ class _RadarScreenState extends ConsumerState<RadarScreen> {
     return null;
   }
 
-  Color _colorForUrgency(RadarUrgency urgency, AuraThemeColors colors) {
+  Color _colorForUrgency(RadarUrgency urgency, AuraColorsExtension colors) {
     return switch (urgency) {
       RadarUrgency.urgent => colors.danger,
       RadarUrgency.upcoming => colors.warning,
