@@ -80,6 +80,18 @@ class _ImageEditTask {
   final int maxDimension;
 }
 
+class _StraightenTrimTask {
+  const _StraightenTrimTask({
+    required this.bytes,
+    required this.skewAngleDeg,
+    required this.maxDimension,
+  });
+
+  final Uint8List bytes;
+  final double skewAngleDeg;
+  final int maxDimension;
+}
+
 class _CropPerspectiveTask {
   const _CropPerspectiveTask({
     required this.bytes,
@@ -194,6 +206,254 @@ Float32List _boxBlurScalarSeparable(
   return dst;
 }
 
+(int, int, int, double) _estimatePaperBackground(
+  Uint8List rgb,
+  int w,
+  int h,
+) {
+  final x0 = (w * 0.20).floor();
+  final x1 = (w * 0.80).ceil();
+  final y0 = (h * 0.20).floor();
+  final y1 = (h * 0.80).ceil();
+
+  var sumR = 0.0;
+  var sumG = 0.0;
+  var sumB = 0.0;
+  var brightCount = 0;
+
+  var totalLum = 0.0;
+  var totalSamples = 0;
+
+  for (var y = y0; y < y1; y += 4) {
+    final row = y * w;
+    for (var x = x0; x < x1; x += 4) {
+      final idx = (row + x) * 3;
+      final r = rgb[idx];
+      final g = rgb[idx + 1];
+      final b = rgb[idx + 2];
+      final lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      totalLum += lum;
+      totalSamples++;
+
+      final maxC = math.max(r, math.max(g, b));
+      final minC = math.min(r, math.min(g, b));
+      if (maxC >= 120 && (maxC - minC) <= 36) {
+        sumR += r;
+        sumG += g;
+        sumB += b;
+        brightCount++;
+      }
+    }
+  }
+
+  final avgCenterLum = totalSamples > 0 ? totalLum / totalSamples : 128.0;
+  if (brightCount > 25) {
+    return (
+      (sumR / brightCount).round().clamp(160, 250),
+      (sumG / brightCount).round().clamp(160, 250),
+      (sumB / brightCount).round().clamp(160, 250),
+      avgCenterLum,
+    );
+  }
+  return (240, 240, 240, avgCenterLum);
+}
+
+Uint8List _straightenAndTrimIsolate(_StraightenTrimTask task) {
+  final decoded = img.decodeImage(task.bytes);
+  if (decoded == null || decoded.width < 24 || decoded.height < 24) {
+    return task.bytes;
+  }
+
+  img.Image current = decoded;
+  if (current.width > task.maxDimension || current.height > task.maxDimension) {
+    if (current.width >= current.height) {
+      current = img.copyResize(current, width: task.maxDimension);
+    } else {
+      current = img.copyResize(current, height: task.maxDimension);
+    }
+  }
+
+  var w = current.width;
+  var h = current.height;
+  final scale =
+      current.maxChannelValue > 0 ? 255.0 / current.maxChannelValue : 1.0;
+
+  var rgb = Uint8List(w * h * 3);
+  var pos = 0;
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final p = current.getPixel(x, y);
+      rgb[pos++] = (p.r * scale).round().clamp(0, 255);
+      rgb[pos++] = (p.g * scale).round().clamp(0, 255);
+      rgb[pos++] = (p.b * scale).round().clamp(0, 255);
+    }
+  }
+
+  final bgInfo = _estimatePaperBackground(rgb, w, h);
+  final bgR = bgInfo.$1;
+  final bgG = bgInfo.$2;
+  final bgB = bgInfo.$3;
+  final centerLum = bgInfo.$4;
+
+  var changed = false;
+
+  // 1. Rotación precisa por ángulo detectado con relleno del color real del papel
+  final angleDeg = task.skewAngleDeg;
+  if (angleDeg.abs() >= 0.7 && angleDeg.abs() <= 24.0) {
+    final theta = -angleDeg * (math.pi / 180.0);
+    final cosT = math.cos(theta);
+    final sinT = math.sin(theta);
+
+    final rotated = Uint8List(w * h * 3);
+    final cx = (w - 1) * 0.5;
+    final cy = (h - 1) * 0.5;
+    final maxX = w - 1.001;
+    final maxY = h - 1.001;
+
+    for (var v = 0; v < h; v++) {
+      final dv = v - cy;
+      final sinDv = dv * sinT;
+      final cosDv = dv * cosT;
+      final rowOffset = v * w;
+
+      for (var u = 0; u < w; u++) {
+        final du = u - cx;
+        final sx = cx + du * cosT + sinDv;
+        final sy = cy - du * sinT + cosDv;
+        final outIdx = (rowOffset + u) * 3;
+
+        if (sx < 0.0 || sx > maxX || sy < 0.0 || sy > maxY) {
+          rotated[outIdx] = bgR;
+          rotated[outIdx + 1] = bgG;
+          rotated[outIdx + 2] = bgB;
+          continue;
+        }
+
+        final ix0 = sx.floor();
+        final iy0 = sy.floor();
+        final ix1 = math.min(w - 1, ix0 + 1);
+        final iy1 = math.min(h - 1, iy0 + 1);
+        final dx = sx - ix0;
+        final dy = sy - iy0;
+        final invDx = 1.0 - dx;
+        final invDy = 1.0 - dy;
+
+        final w00 = invDx * invDy;
+        final w10 = dx * invDy;
+        final w01 = invDx * dy;
+        final w11 = dx * dy;
+
+        final i00 = (iy0 * w + ix0) * 3;
+        final i10 = (iy0 * w + ix1) * 3;
+        final i01 = (iy1 * w + ix0) * 3;
+        final i11 = (iy1 * w + ix1) * 3;
+
+        rotated[outIdx] = (rgb[i00] * w00 +
+                rgb[i10] * w10 +
+                rgb[i01] * w01 +
+                rgb[i11] * w11)
+            .round()
+            .clamp(0, 255);
+        rotated[outIdx + 1] = (rgb[i00 + 1] * w00 +
+                rgb[i10 + 1] * w10 +
+                rgb[i01 + 1] * w01 +
+                rgb[i11 + 1] * w11)
+            .round()
+            .clamp(0, 255);
+        rotated[outIdx + 2] = (rgb[i00 + 2] * w00 +
+                rgb[i10 + 2] * w10 +
+                rgb[i01 + 2] * w01 +
+                rgb[i11 + 2] * w11)
+            .round()
+            .clamp(0, 255);
+      }
+    }
+
+    rgb = rotated;
+    changed = true;
+  }
+
+  // 2. Recorte inteligente de bordes oscuros de mesa/escáner tras enderezar
+  var cropL = 0;
+  var cropR = w - 1;
+  var cropT = 0;
+  var cropB = h - 1;
+
+  if (centerLum > 110.0) {
+    final darkThresh = math.min(92.0, centerLum * 0.54);
+    final maxTrimX = (w * 0.14).floor();
+    final maxTrimY = (h * 0.10).floor();
+
+    bool isDarkCol(int x) {
+      var dark = 0;
+      var total = 0;
+      final stepY = math.max(1, h ~/ 120);
+      for (var y = 0; y < h; y += stepY) {
+        final idx = (y * w + x) * 3;
+        final maxC = math.max(rgb[idx], math.max(rgb[idx + 1], rgb[idx + 2]));
+        if (maxC < darkThresh) dark++;
+        total++;
+      }
+      return total > 0 && (dark / total) >= 0.42;
+    }
+
+    bool isDarkRow(int y) {
+      var dark = 0;
+      var total = 0;
+      final stepX = math.max(1, w ~/ 120);
+      for (var x = 0; x < w; x += stepX) {
+        final idx = (y * w + x) * 3;
+        final maxC = math.max(rgb[idx], math.max(rgb[idx + 1], rgb[idx + 2]));
+        if (maxC < darkThresh) dark++;
+        total++;
+      }
+      return total > 0 && (dark / total) >= 0.42;
+    }
+
+    while (cropL < maxTrimX && isDarkCol(cropL)) {
+      cropL++;
+    }
+    while ((w - 1 - cropR) < maxTrimX && isDarkCol(cropR)) {
+      cropR--;
+    }
+    while (cropT < maxTrimY && isDarkRow(cropT)) {
+      cropT++;
+    }
+    while ((h - 1 - cropB) < maxTrimY && isDarkRow(cropB)) {
+      cropB--;
+    }
+
+    if (cropL > 0 || cropR < w - 1 || cropT > 0 || cropB < h - 1) {
+      final newW = cropR - cropL + 1;
+      final newH = cropB - cropT + 1;
+      if (newW >= (w * 0.70) && newH >= (h * 0.75)) {
+        changed = true;
+      } else {
+        cropL = 0;
+        cropR = w - 1;
+        cropT = 0;
+        cropB = h - 1;
+      }
+    }
+  }
+
+  if (!changed) return task.bytes;
+
+  final outW = cropR - cropL + 1;
+  final outH = cropB - cropT + 1;
+  final outImg = img.Image(width: outW, height: outH);
+
+  for (var y = 0; y < outH; y++) {
+    final srcRow = (cropT + y) * w;
+    for (var x = 0; x < outW; x++) {
+      final idx = (srcRow + cropL + x) * 3;
+      outImg.setPixelRgb(x, y, rgb[idx], rgb[idx + 1], rgb[idx + 2]);
+    }
+  }
+
+  return Uint8List.fromList(img.encodeJpg(outImg, quality: 95));
+}
+
 img.Image _applyDocumentScannerEnhancement(
   img.Image source,
   ScanFilter filter,
@@ -234,7 +494,6 @@ img.Image _applyDocumentScannerEnhancement(
     }
   }
 
-  // Balance de blancos suave para quitar tintes amarillos/azulados sin alterar logos
   var wbR = 1.0;
   var wbG = 1.0;
   var wbB = 1.0;
@@ -292,7 +551,6 @@ img.Image _applyDocumentScannerEnhancement(
     }
   }
 
-  // Radio fino (2 celdas) para cortar sombras en bordes y arrugas sin arrastrar luz lejana
   var bgMap = _dilateScalarSeparable(rawBg, bgW, bgH, 2);
   bgMap = _boxBlurScalarSeparable(bgMap, bgW, bgH, 2);
   bgMap = _boxBlurScalarSeparable(bgMap, bgW, bgH, 1);
@@ -302,7 +560,7 @@ img.Image _applyDocumentScannerEnhancement(
     if (bgMap[i] < minAllowedBg) bgMap[i] = minAllowedBg;
   }
 
-  // 3. Normalización local + blanqueo selectivo de papel y refuerzo de tinta
+  // 3. Normalización local + blanqueo selectivo de papel y refuerzo de tinta térmica
   final enhancedRgb = Uint8List(w * h * 3);
   final maxBgX = bgW - 1;
   final maxBgY = bgH - 1;
@@ -341,13 +599,14 @@ img.Image _applyDocumentScannerEnhancement(
 
       switch (filter) {
         case ScanFilter.magicColor:
-          // Mezcla suave: papel/tinta neutra recibe limpieza agresiva; logos/fotos mantienen color
+          // Papel/tinta neutra recibe blanqueo y refuerzo de tinta térmica;
+          // logos y fotos a color preservan saturación natural.
           final colorWeight = ((sat - 0.10) / 0.16).clamp(0.0, 1.0);
           final paperWeight = 1.0 - colorWeight;
 
-          final pR = _applyLevels(nr, 46.0, 214.0, 1.28);
-          final pG = _applyLevels(ng, 46.0, 214.0, 1.28);
-          final pB = _applyLevels(nb, 46.0, 214.0, 1.28);
+          final pR = _applyLevels(nr, 54.0, 208.0, 1.34);
+          final pG = _applyLevels(ng, 54.0, 208.0, 1.34);
+          final pB = _applyLevels(nb, 54.0, 208.0, 1.34);
 
           var cR = _applyLevels(nr, 16.0, 236.0, 1.06);
           var cG = _applyLevels(ng, 16.0, 236.0, 1.06);
@@ -362,9 +621,9 @@ img.Image _applyDocumentScannerEnhancement(
           nb = pB * paperWeight + cB * colorWeight;
           break;
         case ScanFilter.noShadows:
-          nr = _applyLevels(nr, 14.0, 232.0, 1.08);
-          ng = _applyLevels(ng, 14.0, 232.0, 1.08);
-          nb = _applyLevels(nb, 14.0, 232.0, 1.08);
+          nr = _applyLevels(nr, 18.0, 228.0, 1.12);
+          ng = _applyLevels(ng, 18.0, 228.0, 1.12);
+          nb = _applyLevels(nb, 18.0, 228.0, 1.12);
           final lum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
           nr = (lum + (nr - lum) * 1.08).clamp(0.0, 255.0);
           ng = (lum + (ng - lum) * 1.08).clamp(0.0, 255.0);
@@ -372,14 +631,14 @@ img.Image _applyDocumentScannerEnhancement(
           break;
         case ScanFilter.grayscalePro:
           final lum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
-          final v = _applyLevels(lum, 44.0, 216.0, 1.26);
+          final v = _applyLevels(lum, 50.0, 212.0, 1.30);
           nr = v;
           ng = v;
           nb = v;
           break;
         case ScanFilter.blackAndWhite:
           final lum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
-          final v = _applyLevels(lum, 108.0, 206.0, 1.48);
+          final v = _applyLevels(lum, 108.0, 204.0, 1.50);
           nr = v;
           ng = v;
           nb = v;
@@ -396,10 +655,10 @@ img.Image _applyDocumentScannerEnhancement(
 
   // 4. Enfoque de 8 vecinos (Unsharp Mask) para letra térmica fina y códigos QR
   final double sharpAmount = switch (filter) {
-    ScanFilter.magicColor => 0.58,
-    ScanFilter.noShadows => 0.30,
-    ScanFilter.grayscalePro => 0.56,
-    ScanFilter.blackAndWhite => 0.68,
+    ScanFilter.magicColor => 0.62,
+    ScanFilter.noShadows => 0.34,
+    ScanFilter.grayscalePro => 0.58,
+    ScanFilter.blackAndWhite => 0.70,
     ScanFilter.original => 0.0,
   };
 
@@ -490,7 +749,6 @@ Float64List? _solveHomography(
   final x = [x0, x1, x2, x3];
   final y = [y0, y1, y2, y3];
 
-  // Matriz aumentada 8x9 plana para eliminación de Gauss-Jordan
   final m = Float64List(8 * 9);
   for (var i = 0; i < 4; i++) {
     final r1 = (i * 2) * 9;
@@ -577,7 +835,6 @@ Uint8List _cropPerspectiveIsolate(_CropPerspectiveTask task) {
   var outW = math.max(topW, botW).round().clamp(32, task.maxDimension);
   var outH = math.max(leftH, rightH).round().clamp(32, task.maxDimension);
 
-  // Preservar relación de aspecto real si alguna dimensión supera maxDimension
   final rawW = math.max(topW, botW);
   final rawH = math.max(leftH, rightH);
   if (rawW > task.maxDimension || rawH > task.maxDimension) {
@@ -601,9 +858,11 @@ Uint8List _cropPerspectiveIsolate(_CropPerspectiveTask task) {
 
   if (hMat == null) {
     final minX = [x0, x1, x2, x3].reduce(math.min).round().clamp(0, srcW - 2);
-    final maxX = [x0, x1, x2, x3].reduce(math.max).round().clamp(minX + 1, srcW - 1);
+    final maxX =
+        [x0, x1, x2, x3].reduce(math.max).round().clamp(minX + 1, srcW - 1);
     final minY = [y0, y1, y2, y3].reduce(math.min).round().clamp(0, srcH - 2);
-    final maxY = [y0, y1, y2, y3].reduce(math.max).round().clamp(minY + 1, srcH - 1);
+    final maxY =
+        [y0, y1, y2, y3].reduce(math.max).round().clamp(minY + 1, srcH - 1);
     final fallback = img.copyCrop(
       decoded,
       x: minX,
@@ -731,6 +990,21 @@ Uint8List _processImageIsolate(_ImageEditTask task) {
 }
 
 class DocumentProcessor {
+  static Future<Uint8List> straightenAndTrim({
+    required Uint8List bytes,
+    required double skewAngleDeg,
+    int maxDimension = 1800,
+  }) {
+    return compute(
+      _straightenAndTrimIsolate,
+      _StraightenTrimTask(
+        bytes: bytes,
+        skewAngleDeg: skewAngleDeg,
+        maxDimension: maxDimension,
+      ),
+    );
+  }
+
   static Future<Uint8List> processPage({
     required Uint8List originalBytes,
     required ScanFilter filter,

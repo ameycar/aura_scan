@@ -19,6 +19,8 @@ import '../settings/providers/preferences_provider.dart';
 import 'perspective_crop_screen.dart';
 import 'services/document_processor.dart';
 import 'services/scanner_engine.dart';
+import 'services/skew_detector.dart';
+import 'widgets/scan_sweep_overlay.dart';
 
 class ScanReviewArgs {
   const ScanReviewArgs({
@@ -36,14 +38,17 @@ class ScanReviewArgs {
 
 class _EditablePage {
   _EditablePage({
+    required this.rawBytes,
     required this.originalBytes,
     required this.processedBytes,
   });
 
-  Uint8List originalBytes;
-  Uint8List processedBytes;
+  Uint8List rawBytes; // Captura original (para efecto de revelación y "Comparar")
+  Uint8List originalBytes; // Base ya enderezada y recortada (sobre la cual se aplican filtros)
+  Uint8List processedBytes; // Resultado actual con filtro aplicado
   ScanFilter filter = ScanFilter.original;
   int quarterTurns = 0;
+  double correctedSkewDeg = 0.0;
 }
 
 class ScanReviewScreen extends ConsumerStatefulWidget {
@@ -90,6 +95,9 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
   bool _isProcessing = false;
   bool _isSaving = false;
   bool _comparingOriginal = false;
+  String _processingStatus = 'Enderezando y enfocando...';
+  int _sweepTrigger = 0;
+  Uint8List? _sweepBeforeBytes;
 
   // Estado del motor OCR, Inteligencia y Duplicados
   bool _isAnalyzingOcr = false;
@@ -117,6 +125,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
     _pages = widget.args.initialPages
         .map(
           (bytes) => _EditablePage(
+            rawBytes: bytes,
             originalBytes: bytes,
             processedBytes: bytes,
           ),
@@ -170,20 +179,41 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
     if (!mounted || _pages.isEmpty) return;
 
     if (!_isEditing) {
-      setState(() => _isProcessing = true);
+      setState(() {
+        _isProcessing = true;
+        _processingStatus = 'Enderezando hoja y limpiando sombras...';
+        _sweepBeforeBytes = _pages[_currentIndex].rawBytes;
+      });
       try {
         for (final page in _pages) {
+          final skewDeg = await SkewDetector.detectSkewAngle(page.rawBytes);
+          if (!mounted) return;
+
+          final straightened = await DocumentProcessor.straightenAndTrim(
+            bytes: page.rawBytes,
+            skewAngleDeg: skewDeg,
+          );
+          if (!mounted) return;
+
           final cleaned = await DocumentProcessor.processPage(
-            originalBytes: page.originalBytes,
+            originalBytes: straightened,
             filter: ScanFilter.magicColor,
             quarterTurns: page.quarterTurns,
           );
           if (!mounted) return;
+
+          page.originalBytes = straightened;
+          page.correctedSkewDeg = skewDeg;
           page.filter = ScanFilter.magicColor;
           page.processedBytes = cleaned;
         }
       } finally {
-        if (mounted) setState(() => _isProcessing = false);
+        if (mounted) {
+          setState(() {
+            _isProcessing = false;
+            _sweepTrigger++;
+          });
+        }
       }
     }
 
@@ -366,12 +396,16 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
   Future<void> _applyFilterToCurrent(ScanFilter filter) async {
     if (_pages.isEmpty || _isProcessing) return;
+    final page = _pages[_currentIndex];
+    final previousBytes = page.processedBytes;
+
     setState(() {
       _isProcessing = true;
       _comparingOriginal = false;
+      _processingStatus = 'Aplicando ${filter.label}...';
+      _sweepBeforeBytes = previousBytes;
     });
     try {
-      final page = _pages[_currentIndex];
       final updated = await DocumentProcessor.processPage(
         originalBytes: page.originalBytes,
         filter: filter,
@@ -381,6 +415,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
       setState(() {
         page.filter = filter;
         page.processedBytes = updated;
+        _sweepTrigger++;
       });
     } finally {
       if (mounted) setState(() => _isProcessing = false);
@@ -389,9 +424,13 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
   Future<void> _rotateCurrent() async {
     if (_pages.isEmpty || _isProcessing) return;
-    setState(() => _isProcessing = true);
+    final page = _pages[_currentIndex];
+    setState(() {
+      _isProcessing = true;
+      _processingStatus = 'Rotando página...';
+      _sweepBeforeBytes = page.processedBytes;
+    });
     try {
-      final page = _pages[_currentIndex];
       final nextTurns = (page.quarterTurns + 1) % 4;
       final updated = await DocumentProcessor.processPage(
         originalBytes: page.originalBytes,
@@ -414,7 +453,11 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
     Uint8List inputForCrop = page.originalBytes;
     if (page.quarterTurns != 0) {
-      setState(() => _isProcessing = true);
+      setState(() {
+        _isProcessing = true;
+        _processingStatus = 'Preparando recorte...';
+        _sweepBeforeBytes = page.processedBytes;
+      });
       try {
         inputForCrop = await DocumentProcessor.processPage(
           originalBytes: page.originalBytes,
@@ -440,6 +483,8 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
     setState(() {
       _isProcessing = true;
       _comparingOriginal = false;
+      _processingStatus = 'Ajustando perspectiva y nitidez...';
+      _sweepBeforeBytes = croppedBytes;
     });
     try {
       final reprocessed = page.filter == ScanFilter.original
@@ -451,9 +496,12 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
             );
       if (!mounted) return;
       setState(() {
+        page.rawBytes = croppedBytes;
         page.originalBytes = croppedBytes;
         page.quarterTurns = 0;
+        page.correctedSkewDeg = 0.0;
         page.processedBytes = reprocessed;
+        _sweepTrigger++;
       });
     } finally {
       if (mounted) setState(() => _isProcessing = false);
@@ -478,10 +526,11 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
     if (redactedBytes == null || !mounted) return;
 
-    // Quemamos la censura tanto en la vista procesada como en la base para que
-    // los datos ocultados no reaparezcan al cambiar de filtro.
+    // Quemamos la censura en todas las capas para que los datos ocultos
+    // no reaparezcan al comparar o cambiar de filtro.
     setState(() {
       _comparingOriginal = false;
+      page.rawBytes = redactedBytes;
       page.originalBytes = redactedBytes;
       page.processedBytes = redactedBytes;
       page.quarterTurns = 0;
@@ -508,28 +557,46 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
           : await ScannerEngine.importFromGallery();
       if (newBytes.isEmpty || !mounted) return;
 
-      setState(() => _isProcessing = true);
+      setState(() {
+        _isProcessing = true;
+        _processingStatus = 'Enderezando nuevas páginas...';
+        _sweepBeforeBytes = newBytes.last;
+      });
       try {
         final targetFilter = _pages.isNotEmpty
             ? _pages[_currentIndex].filter
             : ScanFilter.magicColor;
         for (final bytes in newBytes) {
+          final skewDeg = await SkewDetector.detectSkewAngle(bytes);
+          if (!mounted) return;
+          final straightened = await DocumentProcessor.straightenAndTrim(
+            bytes: bytes,
+            skewAngleDeg: skewDeg,
+          );
+          if (!mounted) return;
+
           final cleaned = targetFilter == ScanFilter.original
-              ? bytes
+              ? straightened
               : await DocumentProcessor.processPage(
-                  originalBytes: bytes,
+                  originalBytes: straightened,
                   filter: targetFilter,
                   quarterTurns: 0,
                 );
           if (!mounted) return;
           final page = _EditablePage(
-            originalBytes: bytes,
+            rawBytes: bytes,
+            originalBytes: straightened,
             processedBytes: cleaned,
-          )..filter = targetFilter;
+          )
+            ..filter = targetFilter
+            ..correctedSkewDeg = skewDeg;
           _pages.add(page);
         }
         if (mounted) {
-          setState(() => _currentIndex = _pages.length - 1);
+          setState(() {
+            _currentIndex = _pages.length - 1;
+            _sweepTrigger++;
+          });
         }
       } finally {
         if (mounted) setState(() => _isProcessing = false);
@@ -755,9 +822,11 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
     final currentPage = _pages[_currentIndex];
     final extracted = _extracted;
-    final previewBytes = _comparingOriginal
-        ? currentPage.originalBytes
-        : currentPage.processedBytes;
+    final beforeBytes = _comparingOriginal
+        ? currentPage.rawBytes
+        : (_sweepBeforeBytes ?? currentPage.rawBytes);
+    final sweepColor =
+        colors.isExecutiveGold ? colors.accent : const Color(0xFF38BDF8);
 
     final radarDateLabel =
         '${_radarDueDate.day.toString().padLeft(2, '0')}/${_radarDueDate.month.toString().padLeft(2, '0')}/${_radarDueDate.year}';
@@ -797,15 +866,14 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                   Positioned.fill(
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(13),
-                      child: InteractiveViewer(
-                        minScale: 0.8,
-                        maxScale: 4.0,
-                        child: Center(
-                          child: Image.memory(
-                            previewBytes,
-                            fit: BoxFit.contain,
-                          ),
-                        ),
+                      child: ScanSweepPreview(
+                        beforeBytes: beforeBytes,
+                        afterBytes: currentPage.processedBytes,
+                        isProcessing: _isProcessing,
+                        sweepTrigger: _sweepTrigger,
+                        comparingOriginal: _comparingOriginal,
+                        accentColor: sweepColor,
+                        statusLabel: _processingStatus,
                       ),
                     ),
                   ),
@@ -831,30 +899,42 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                           ),
                         ),
                       ),
-                    ),
-                  if (_isProcessing)
-                    Positioned.fill(
+                    )
+                  else if (!_isProcessing &&
+                      currentPage.correctedSkewDeg.abs() >= 0.7)
+                    Positioned(
+                      left: 10,
+                      top: 10,
                       child: Container(
-                        decoration: BoxDecoration(
-                          color: Colors.black.withAlpha(110),
-                          borderRadius: BorderRadius.circular(13),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
                         ),
-                        child: const Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              CircularProgressIndicator(),
-                              SizedBox(height: 10),
-                              Text(
-                                'Limpiando sombras y enfocando...',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
+                        decoration: BoxDecoration(
+                          color: Colors.black.withAlpha(180),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: sweepColor.withAlpha(140),
                           ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.straighten_rounded,
+                              size: 13,
+                              color: sweepColor,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              'Enderezado ${currentPage.correctedSkewDeg.abs().toStringAsFixed(1)}°',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -968,7 +1048,10 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                   itemBuilder: (context, index) {
                     final selected = index == _currentIndex;
                     return GestureDetector(
-                      onTap: () => setState(() => _currentIndex = index),
+                      onTap: () => setState(() {
+                        _currentIndex = index;
+                        _sweepBeforeBytes = _pages[index].rawBytes;
+                      }),
                       child: Container(
                         width: 46,
                         decoration: BoxDecoration(

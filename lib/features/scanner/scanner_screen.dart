@@ -18,7 +18,8 @@ class ScannerScreen extends StatefulWidget {
   State<ScannerScreen> createState() => _ScannerScreenState();
 }
 
-class _ScannerScreenState extends State<ScannerScreen> {
+class _ScannerScreenState extends State<ScannerScreen>
+    with SingleTickerProviderStateMixin {
   final List<String> _modes = const [
     'Documento',
     'Factura',
@@ -27,6 +28,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
   ];
 
   late int _selectedMode;
+  late final AnimationController _beamController;
   bool _flashOn = false;
   bool _isLaunching = false;
 
@@ -34,6 +36,16 @@ class _ScannerScreenState extends State<ScannerScreen> {
   void initState() {
     super.initState();
     _selectedMode = widget.initialMode.clamp(0, _modes.length - 1);
+    _beamController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _beamController.dispose();
+    super.dispose();
   }
 
   String _categoryForMode(int mode) {
@@ -125,7 +137,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
                     ),
                     child: Text(
                       isNative
-                          ? 'Auto-detección ML Kit lista'
+                          ? 'Auto-enderezado + ML Kit listos'
                           : 'Vista previa Web (Importar)',
                       style: const TextStyle(
                         color: Colors.white,
@@ -159,7 +171,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
               ),
             ),
 
-            // Área interactiva del visor
+            // Área interactiva del visor con barrido láser animado
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.all(24),
@@ -169,72 +181,90 @@ class _ScannerScreenState extends State<ScannerScreen> {
                   child: InkWell(
                     onTap: () => _startCapture(fromGallery: false),
                     borderRadius: BorderRadius.circular(16),
-                    child: Container(
-                      width: double.infinity,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: frameAccent.withAlpha(180),
-                          width: 2,
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Stack(
+                        fit: StackFit.expand,
                         children: [
-                          if (_isLaunching)
-                            CircularProgressIndicator(color: frameAccent)
-                          else
-                            Icon(
-                              Icons.center_focus_strong_outlined,
-                              size: 56,
-                              color: frameAccent,
-                            ),
-                          const SizedBox(height: 14),
-                          Text(
-                            'Modo: ${_modes[_selectedMode]}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 28),
-                            child: Text(
-                              isNative
-                                  ? 'Toca el botón central para abrir la cámara con detección automática de bordes, recorte, perspectiva y filtros.'
-                                  : 'En navegador web, toca el botón central para seleccionar imágenes y probar la revisión, filtros y exportación PDF.',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Color(0xFF94A3B8),
-                                fontSize: 13,
-                                height: 1.4,
+                          AnimatedBuilder(
+                            animation: _beamController,
+                            builder: (_, __) => CustomPaint(
+                              painter: _ViewfinderBeamPainter(
+                                progress: _beamController.value,
+                                accentColor: frameAccent,
                               ),
                             ),
                           ),
-                          const SizedBox(height: 16),
                           Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 7,
-                            ),
                             decoration: BoxDecoration(
-                              color: frameAccent.withAlpha(32),
-                              borderRadius: BorderRadius.circular(20),
+                              borderRadius: BorderRadius.circular(16),
                               border: Border.all(
-                                color: frameAccent.withAlpha(120),
+                                color: frameAccent.withAlpha(180),
+                                width: 2,
                               ),
                             ),
-                            child: Text(
-                              _selectedMode == 2
-                                  ? 'Anverso + Reverso en 1 hoja A4'
-                                  : 'Hasta ${_pageLimitForMode(_selectedMode)} ${_pageLimitForMode(_selectedMode) == 1 ? 'página' : 'páginas'} por captura',
-                              style: TextStyle(
-                                color: frameAccent,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (_isLaunching)
+                                  CircularProgressIndicator(color: frameAccent)
+                                else
+                                  Icon(
+                                    Icons.center_focus_strong_outlined,
+                                    size: 56,
+                                    color: frameAccent,
+                                  ),
+                                const SizedBox(height: 14),
+                                Text(
+                                  'Modo: ${_modes[_selectedMode]}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 28,
+                                  ),
+                                  child: Text(
+                                    isNative
+                                        ? 'Toca para abrir la cámara. Al capturar, AURA endereza la hoja, recorta bordes oscuros y limpia sombras automáticamente.'
+                                        : 'En navegador web, toca para seleccionar imágenes y probar el auto-enderezado, filtros y exportación.',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      color: Color(0xFF94A3B8),
+                                      fontSize: 13,
+                                      height: 1.4,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 7,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: frameAccent.withAlpha(32),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color: frameAccent.withAlpha(120),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    _selectedMode == 2
+                                        ? 'Anverso + Reverso en 1 hoja A4'
+                                        : 'Hasta ${_pageLimitForMode(_selectedMode)} ${_pageLimitForMode(_selectedMode) == 1 ? 'página' : 'páginas'} por captura',
+                                    style: TextStyle(
+                                      color: frameAccent,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
@@ -343,5 +373,44 @@ class _ScannerScreenState extends State<ScannerScreen> {
         ),
       ),
     );
+  }
+}
+
+class _ViewfinderBeamPainter extends CustomPainter {
+  const _ViewfinderBeamPainter({
+    required this.progress,
+    required this.accentColor,
+  });
+
+  final double progress;
+  final Color accentColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = size.height * (0.12 + progress * 0.76);
+    final band = Rect.fromLTWH(0, y - 28, size.width, 56);
+    final gradient = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        accentColor.withAlpha(0),
+        accentColor.withAlpha(42),
+        accentColor.withAlpha(0),
+      ],
+    );
+    canvas.drawRect(band, Paint()..shader = gradient.createShader(band));
+    canvas.drawLine(
+      Offset(12, y),
+      Offset(size.width - 12, y),
+      Paint()
+        ..color = accentColor.withAlpha(140)
+        ..strokeWidth = 1.5,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ViewfinderBeamPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.accentColor != accentColor;
   }
 }
