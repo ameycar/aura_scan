@@ -7,11 +7,13 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
 import '../documents/models/aura_document.dart';
 import '../documents/providers/documents_provider.dart';
+import '../documents/services/duplicate_detector.dart';
 import '../finance/models/finance_transaction.dart';
 import '../finance/providers/finance_provider.dart';
 import '../intelligence/models/extracted_document_data.dart';
 import '../intelligence/services/document_intelligence.dart';
 import '../intelligence/services/ocr_engine.dart';
+import '../radar/providers/radar_provider.dart';
 import '../settings/providers/preferences_provider.dart';
 import 'perspective_crop_screen.dart';
 import 'services/document_processor.dart';
@@ -78,6 +80,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
   late final TextEditingController _titleController;
   late final TextEditingController _vendorController;
   late final TextEditingController _amountController;
+  late final TextEditingController _radarTitleController;
 
   late String _selectedCategory;
   late ExportFormat _selectedFormat;
@@ -87,10 +90,11 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
   bool _isSaving = false;
   bool _comparingOriginal = false;
 
-  // Estado del motor OCR e Inteligencia Documental
+  // Estado del motor OCR, Inteligencia y Duplicados
   bool _isAnalyzingOcr = false;
   String _ocrText = '';
   ExtractedDocumentData? _extracted;
+  DuplicateMatch? _duplicateWarning;
 
   // Confirmación explícita del usuario para Finanzas
   bool _registerInFinance = false;
@@ -98,6 +102,11 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
   String _financeCategory = 'Compras';
   String _financeCurrency = 'PEN';
   DateTime _financeDate = DateTime.now();
+
+  // Confirmación explícita del usuario para AURA RADAR
+  bool _registerInRadar = false;
+  DateTime _radarDueDate = DateTime.now().add(const Duration(days: 7));
+  final Set<int> _radarOffsets = {30, 7, 1};
 
   bool get _isEditing => widget.args.existingDocument != null;
 
@@ -115,6 +124,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
 
     _vendorController = TextEditingController();
     _amountController = TextEditingController();
+    _radarTitleController = TextEditingController();
     _financeCurrency = ref.read(preferencesProvider).currency;
 
     final existing = widget.args.existingDocument;
@@ -186,6 +196,7 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
     _titleController.dispose();
     _vendorController.dispose();
     _amountController.dispose();
+    _radarTitleController.dispose();
     super.dispose();
   }
 
@@ -203,6 +214,21 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
     }
     if (data.totalAmount != null) {
       _amountController.text = data.totalAmount!.toStringAsFixed(2);
+    }
+    if (data.dueDate != null) {
+      _radarDueDate = data.dueDate!;
+    }
+    if (data.suggestedReminderTitle != null &&
+        data.suggestedReminderTitle!.isNotEmpty) {
+      _radarTitleController.text = data.suggestedReminderTitle!;
+    }
+
+    if (!_isEditing) {
+      _duplicateWarning = DuplicateDetector.findCandidate(
+        existingDocs: ref.read(documentsProvider),
+        ocrText: data.rawText,
+        extracted: data,
+      );
     }
   }
 
@@ -299,6 +325,42 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
       _ocrText = edited.trim();
       _applyExtraction(analysis);
     });
+  }
+
+  Future<void> _pickRadarDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _radarDueDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2040),
+    );
+    if (picked != null && mounted) {
+      setState(() => _radarDueDate = picked);
+    }
+  }
+
+  Future<bool?> _confirmDuplicateSave(DuplicateMatch match) {
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Posible documento duplicado'),
+        content: Text(
+          'AURA DUPLICATE encontró una coincidencia con "${match.existingDocument.title}".\n\n'
+          '${match.reason}\n\n'
+          '¿Deseas guardarlo de todos modos?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Guardar de todos modos'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _applyFilterToCurrent(ScanFilter filter) async {
@@ -504,6 +566,22 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
         compression: _selectedCompression,
       );
 
+      // Verificación AURA DUPLICATE antes de guardar un documento nuevo
+      if (!_isEditing) {
+        final hash = DuplicateDetector.computeContentHash(exportBytes);
+        final dup = DuplicateDetector.findCandidate(
+          existingDocs: ref.read(documentsProvider),
+          contentHash: hash,
+          ocrText: _ocrText,
+          extracted: _extracted,
+        );
+        if (dup != null) {
+          if (!mounted) return;
+          final proceed = await _confirmDuplicateSave(dup);
+          if (proceed != true) return;
+        }
+      }
+
       final title = _titleController.text.trim().isEmpty
           ? 'Documento_AURA'
           : _titleController.text.trim();
@@ -551,6 +629,20 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
             );
       }
 
+      if (_registerInRadar) {
+        final radarTitle = _radarTitleController.text.trim().isNotEmpty
+            ? _radarTitleController.text.trim()
+            : 'Vencimiento ${savedDoc.title}';
+        await ref.read(radarProvider.notifier).addAlert(
+              title: radarTitle,
+              category: _selectedCategory,
+              dueDate: _radarDueDate,
+              documentId: savedDoc.id,
+              remindDays: _radarOffsets.toList(),
+              notes: 'Programado desde ${savedDoc.title}',
+            );
+      }
+
       if (!mounted) return;
 
       if (shareAfter) {
@@ -586,11 +678,14 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
       }
 
       if (!mounted) return;
-      final finSuffix = _registerInFinance ? ' + registrado en Finanzas' : '';
+      final extras = <String>[];
+      if (_registerInFinance) extras.add('Finanzas');
+      if (_registerInRadar) extras.add('Radar');
+      final suffix = extras.isEmpty ? '' : ' + ${extras.join(' y ')}';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '${_isEditing ? 'Actualizado' : 'Guardado'}: ${savedDoc.title} (${savedDoc.formattedSize})$finSuffix',
+            '${_isEditing ? 'Actualizado' : 'Guardado'}: ${savedDoc.title} (${savedDoc.formattedSize})$suffix',
           ),
         ),
       );
@@ -628,6 +723,9 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
         ? currentPage.originalBytes
         : currentPage.processedBytes;
 
+    final radarDateLabel =
+        '${_radarDueDate.day.toString().padLeft(2, '0')}/${_radarDueDate.month.toString().padLeft(2, '0')}/${_radarDueDate.year}';
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -648,7 +746,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
       ),
       body: Column(
         children: [
-          // Vista previa principal de la página actual
           Expanded(
             flex: 4,
             child: Container(
@@ -816,7 +913,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
             ),
           ),
 
-          // Miniaturas multipágina
           if (_pages.length > 1)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -882,7 +978,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
               ),
             ),
 
-          // Barra fija de acciones rápidas: siempre visible sin hacer scroll
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
             child: Row(
@@ -940,7 +1035,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
           ),
           const Divider(),
 
-          // Panel inferior desplazable con filtros de escáner, IA local y opciones
           Expanded(
             flex: 5,
             child: ListView(
@@ -978,6 +1072,35 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+
+                if (_duplicateWarning != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: colors.warning.withAlpha(24),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: colors.warning.withAlpha(120)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.copy_all_rounded,
+                          color: colors.warning,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Posible duplicado de "${_duplicateWarning!.existingDocument.title}": ${_duplicateWarning!.reason}',
+                            style: textTheme.labelMedium?.copyWith(
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
 
                 Container(
                   padding: const EdgeInsets.all(14),
@@ -1065,6 +1188,11 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                                 color: extracted.needsReview
                                     ? colors.warning
                                     : colors.success,
+                              ),
+                            if (extracted.formattedDueDate != null)
+                              _InfoTag(
+                                label: 'Vence: ${extracted.formattedDueDate}',
+                                color: colors.warning,
                               ),
                             if (extracted.taxId != null)
                               _InfoTag(
@@ -1230,6 +1358,75 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                               ),
                             ),
                           ],
+                        ),
+                      ],
+                      const Divider(height: 18),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        value: _registerInRadar,
+                        onChanged: (v) => setState(() => _registerInRadar = v),
+                        title: Text(
+                          'Programar en AURA RADAR (vencimiento)',
+                          style: textTheme.titleMedium?.copyWith(fontSize: 13),
+                        ),
+                        subtitle: Text(
+                          extracted?.formattedDueDate != null
+                              ? 'Fecha sugerida: ${extracted!.formattedDueDate} • Notificaciones locales'
+                              : 'Recibe alertas locales 30, 7 y 1 día antes.',
+                          style: textTheme.labelMedium,
+                        ),
+                      ),
+                      if (_registerInRadar) ...[
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _radarTitleController,
+                          decoration: const InputDecoration(
+                            labelText: 'Nombre del recordatorio',
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: _pickRadarDate,
+                                icon: const Icon(Icons.event_outlined, size: 17),
+                                label: Text('Vence: $radarDateLabel'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          children: const [30, 7, 1].map((days) {
+                            final active = _radarOffsets.contains(days);
+                            return FilterChip(
+                              label: Text(days == 1 ? '1 día' : '$days días'),
+                              selected: active,
+                              onSelected: (v) {
+                                setState(() {
+                                  if (v) {
+                                    _radarOffsets.add(days);
+                                  } else {
+                                    _radarOffsets.remove(days);
+                                  }
+                                });
+                              },
+                              selectedColor: colors.accent,
+                              backgroundColor: colors.background,
+                              visualDensity: VisualDensity.compact,
+                              labelStyle: TextStyle(
+                                color: active
+                                    ? colors.onAccent
+                                    : colors.textPrimary,
+                                fontSize: 11,
+                              ),
+                              showCheckmark: false,
+                            );
+                          }).toList(),
                         ),
                       ],
                     ],

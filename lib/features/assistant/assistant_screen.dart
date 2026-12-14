@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../documents/providers/documents_provider.dart';
 import '../finance/providers/finance_provider.dart';
+import '../radar/models/radar_alert.dart';
+import '../radar/providers/radar_provider.dart';
 import '../settings/providers/preferences_provider.dart';
 import 'services/aura_assistant_engine.dart';
 
@@ -27,7 +29,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         isUser: false,
         timestamp: DateTime.now(),
         text:
-            'Hola, soy AURA AI local. Puedo consultar tus documentos indexados con OCR y tus movimientos financieros sin enviar ningún dato fuera de tu dispositivo.\n\n¿Qué deseas consultar hoy?',
+            'Hola, soy AURA AI local. Puedo consultar tus documentos indexados con OCR, tus movimientos financieros y tus alertas de AURA RADAR sin enviar ningún dato fuera de tu dispositivo.\n\n¿Qué deseas consultar hoy?',
       ),
     ];
   }
@@ -37,6 +39,51 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     _inputController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  AssistantMessage? _tryAnswerRadarQuery(String query) {
+    final lower = query.toLowerCase();
+    final isRadarQuery = lower.contains('vence') ||
+        lower.contains('vencim') ||
+        lower.contains('radar') ||
+        lower.contains('caduc') ||
+        lower.contains('renov') ||
+        lower.contains('recordatorio') ||
+        lower.contains('alerta');
+    if (!isRadarQuery) return null;
+
+    final alerts =
+        ref.read(radarProvider).where((a) => !a.isCompleted).toList();
+    if (alerts.isEmpty) {
+      return AssistantMessage(
+        isUser: false,
+        timestamp: DateTime.now(),
+        text:
+            'No tienes vencimientos activos en AURA RADAR. Al escanear un recibo, contrato o DNI puedes activar el recordatorio local desde la pantalla Revisar.',
+      );
+    }
+
+    final urgent =
+        alerts.where((a) => a.urgency == RadarUrgency.urgent).length;
+    final upcoming =
+        alerts.where((a) => a.urgency == RadarUrgency.upcoming).length;
+
+    final buffer = StringBuffer();
+    buffer.writeln(
+      'Resumen de AURA RADAR (${alerts.length} activos • $urgent urgentes, $upcoming próximos):',
+    );
+    buffer.writeln();
+    for (final a in alerts.take(5)) {
+      buffer.writeln(
+        '• ${a.title} (${a.category}) — ${a.formattedDueDate} (${a.statusLabel})',
+      );
+    }
+
+    return AssistantMessage(
+      isUser: false,
+      timestamp: DateTime.now(),
+      text: buffer.toString().trim(),
+    );
   }
 
   void _sendPrompt(String text) {
@@ -53,12 +100,13 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       timestamp: DateTime.now(),
     );
 
-    final reply = AuraAssistantEngine.answer(
-      query: clean,
-      documents: docs,
-      transactions: txs,
-      currencySymbol: prefs.currencySymbol,
-    );
+    final reply = _tryAnswerRadarQuery(clean) ??
+        AuraAssistantEngine.answer(
+          query: clean,
+          documents: docs,
+          transactions: txs,
+          currencySymbol: prefs.currencySymbol,
+        );
 
     setState(() {
       _messages.add(userMsg);
@@ -81,6 +129,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   Widget build(BuildContext context) {
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
+    final quickPrompts = [
+      '¿Qué vence pronto?',
+      ...AuraAssistantEngine.quickPrompts,
+    ];
 
     return Scaffold(
       appBar: AppBar(
@@ -127,10 +179,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               scrollDirection: Axis.horizontal,
-              itemCount: AuraAssistantEngine.quickPrompts.length,
+              itemCount: quickPrompts.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
-                final prompt = AuraAssistantEngine.quickPrompts[index];
+                final prompt = quickPrompts[index];
                 return ActionChip(
                   label: Text(prompt),
                   backgroundColor: colors.surface,
@@ -255,7 +307,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                       textInputAction: TextInputAction.send,
                       onSubmitted: _sendPrompt,
                       decoration: const InputDecoration(
-                        hintText: 'Pregunta por gastos, facturas o texto...',
+                        hintText: 'Pregunta por gastos, facturas o vencimientos...',
                       ),
                     ),
                   ),

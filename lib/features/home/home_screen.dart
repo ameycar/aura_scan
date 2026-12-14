@@ -6,6 +6,8 @@ import '../../core/theme/app_theme.dart';
 import '../documents/models/aura_document.dart';
 import '../documents/providers/documents_provider.dart';
 import '../finance/providers/finance_provider.dart';
+import '../radar/models/radar_alert.dart';
+import '../radar/providers/radar_provider.dart';
 import '../scanner/scan_review_screen.dart';
 import '../scanner/services/scanner_engine.dart';
 import '../settings/providers/preferences_provider.dart';
@@ -49,10 +51,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final prefs = ref.watch(preferencesProvider);
     final documents = ref.watch(documentsProvider);
     final transactions = ref.watch(financeProvider);
+    final radarAlerts = ref.watch(radarProvider);
     final monthFinance =
         computeFinanceSummary(transactions, FinancePeriod.month);
     final recentDocs = documents.take(4).toList();
     final totalStorage = formatTotalStorage(documents);
+
+    final activeAlerts = radarAlerts.where((a) => !a.isCompleted).toList();
+    final urgentAlerts =
+        activeAlerts.where((a) => a.urgency == RadarUrgency.urgent).length;
+    final upcomingAlerts =
+        activeAlerts.where((a) => a.urgency == RadarUrgency.upcoming).length;
+    final nextAlert = activeAlerts.isNotEmpty ? activeAlerts.first : null;
 
     final heroGradient = colors.isExecutiveGold
         ? const LinearGradient(
@@ -369,7 +379,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 _QuickModuleCard(
                   icon: Icons.transform_rounded,
                   title: 'Conversor',
-                  subtitle: 'PDF, JPG y < 2 MB',
+                  subtitle: 'PDF, JPG y PNG',
                   onTap: _quickImport,
                 ),
                 _QuickModuleCard(
@@ -386,7 +396,103 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
+
+            // Tarjeta de AURA RADAR (vencimientos y alertas locales)
+            Material(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                onTap: () => context.push('/radar'),
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: urgentAlerts > 0
+                          ? colors.danger.withAlpha(140)
+                          : colors.border,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: (urgentAlerts > 0
+                                  ? colors.danger
+                                  : colors.accent)
+                              .withAlpha(26),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          Icons.radar_rounded,
+                          color: urgentAlerts > 0
+                              ? colors.danger
+                              : colors.accent,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'AURA RADAR • Vencimientos',
+                              style: textTheme.titleMedium?.copyWith(
+                                fontSize: 14,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              nextAlert != null
+                                  ? '${nextAlert.title} (${nextAlert.statusLabel})'
+                                  : 'Alertas locales de recibos, DNI y contratos',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.labelMedium,
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (urgentAlerts > 0 || upcomingAlerts > 0)
+                        Container(
+                          margin: const EdgeInsets.only(right: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: (urgentAlerts > 0
+                                    ? colors.danger
+                                    : colors.warning)
+                                .withAlpha(28),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${urgentAlerts + upcomingAlerts}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: urgentAlerts > 0
+                                  ? colors.danger
+                                  : colors.warning,
+                            ),
+                          ),
+                        ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: colors.textSecondary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
 
             Material(
               color: colors.surface,

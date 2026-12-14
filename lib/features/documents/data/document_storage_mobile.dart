@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/aura_document.dart';
+import '../services/duplicate_detector.dart';
 
 class DocumentStorage {
   static const String _storageKey = 'aura_scan_documents_v1';
@@ -80,6 +81,7 @@ class DocumentStorage {
     await file.writeAsBytes(fileBytes, flush: true);
 
     final savedPagePaths = await _writeSourcePages(vaultDir, sourcePages);
+    final hash = DuplicateDetector.computeContentHash(fileBytes);
 
     final doc = AuraDocument(
       id: id,
@@ -92,6 +94,7 @@ class DocumentStorage {
       filePath: file.path,
       ocrText: ocrText.trim(),
       sourcePagePaths: savedPagePaths,
+      contentHash: hash,
     );
 
     final current = loadDocumentsSync(prefs);
@@ -122,6 +125,9 @@ class DocumentStorage {
     await file.writeAsBytes(fileBytes, flush: true);
 
     final savedPagePaths = await _writeSourcePages(vaultDir, sourcePages);
+    final hash = document.contentHash.isNotEmpty
+        ? document.contentHash
+        : DuplicateDetector.computeContentHash(fileBytes);
 
     final restored = AuraDocument(
       id: document.id,
@@ -134,6 +140,7 @@ class DocumentStorage {
       filePath: file.path,
       ocrText: document.ocrText,
       sourcePagePaths: savedPagePaths,
+      contentHash: hash,
     );
 
     final updated = [restored, ...current]
@@ -176,6 +183,7 @@ class DocumentStorage {
     final savedPagePaths = sourcePages.isNotEmpty
         ? await _writeSourcePages(vaultDir, sourcePages)
         : existing.sourcePagePaths;
+    final hash = DuplicateDetector.computeContentHash(fileBytes);
 
     final updatedDoc = existing.copyWith(
       title: title.trim().isEmpty ? existing.title : title.trim(),
@@ -186,6 +194,7 @@ class DocumentStorage {
       filePath: newFile.path,
       ocrText: ocrText?.trim() ?? existing.ocrText,
       sourcePagePaths: savedPagePaths,
+      contentHash: hash,
     );
 
     final current = loadDocumentsSync(prefs);

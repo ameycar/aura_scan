@@ -10,6 +10,7 @@ class AuraDocument {
     required this.filePath,
     this.ocrText = '',
     this.sourcePagePaths = const [],
+    this.contentHash = '',
   });
 
   final String id;
@@ -22,6 +23,7 @@ class AuraDocument {
   final String filePath;
   final String ocrText;
   final List<String> sourcePagePaths;
+  final String contentHash;
 
   bool get isPdf => format.toUpperCase() == 'PDF';
   bool get isPng => format.toUpperCase() == 'PNG';
@@ -52,6 +54,7 @@ class AuraDocument {
     String? filePath,
     String? ocrText,
     List<String>? sourcePagePaths,
+    String? contentHash,
   }) {
     return AuraDocument(
       id: id,
@@ -64,6 +67,7 @@ class AuraDocument {
       filePath: filePath ?? this.filePath,
       ocrText: ocrText ?? this.ocrText,
       sourcePagePaths: sourcePagePaths ?? this.sourcePagePaths,
+      contentHash: contentHash ?? this.contentHash,
     );
   }
 
@@ -79,6 +83,7 @@ class AuraDocument {
       'filePath': filePath,
       'ocrText': ocrText,
       'sourcePagePaths': sourcePagePaths,
+      'contentHash': contentHash,
     };
   }
 
@@ -98,6 +103,7 @@ class AuraDocument {
               ?.map((e) => e.toString())
               .toList() ??
           const [],
+      contentHash: json['contentHash'] as String? ?? '',
     );
   }
 }

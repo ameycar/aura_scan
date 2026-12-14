@@ -11,6 +11,8 @@ class ExtractedDocumentData {
     this.vendor,
     this.taxId,
     this.detectedDate,
+    this.dueDate,
+    this.suggestedReminderTitle,
     this.totalAmount,
   });
 
@@ -20,6 +22,8 @@ class ExtractedDocumentData {
   final String? vendor;
   final String? taxId;
   final DateTime? detectedDate;
+  final DateTime? dueDate;
+  final String? suggestedReminderTitle;
   final String currency; // PEN, USD, EUR
   final double? totalAmount;
   final String expenseCategory;
@@ -41,6 +45,14 @@ class ExtractedDocumentData {
 
   String? get formattedDate {
     final dt = detectedDate;
+    if (dt == null) return null;
+    final d = dt.day.toString().padLeft(2, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    return '$d/$m/${dt.year}';
+  }
+
+  String? get formattedDueDate {
+    final dt = dueDate;
     if (dt == null) return null;
     final d = dt.day.toString().padLeft(2, '0');
     final m = dt.month.toString().padLeft(2, '0');

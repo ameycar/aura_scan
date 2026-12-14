@@ -7,6 +7,7 @@ import '../../features/documents/documents_screen.dart';
 import '../../features/documents/models/aura_document.dart';
 import '../../features/finance/finance_screen.dart';
 import '../../features/home/home_screen.dart';
+import '../../features/radar/radar_screen.dart';
 import '../../features/scanner/scan_review_screen.dart';
 import '../../features/scanner/scanner_screen.dart';
 import '../../features/security/vault_lock_gate.dart';
@@ -92,6 +93,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/assistant',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const AssistantScreen(),
+      ),
+      GoRoute(
+        path: '/radar',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const RadarScreen(),
       ),
     ],
   );

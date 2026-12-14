@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/aura_document.dart';
+import '../services/duplicate_detector.dart';
 
 class DocumentStorage {
   static const String _storageKey = 'aura_scan_documents_v1';
@@ -46,6 +47,7 @@ class DocumentStorage {
       _webMemoryPages[id] = List<Uint8List>.from(sourcePages);
     }
 
+    final hash = DuplicateDetector.computeContentHash(fileBytes);
     final doc = AuraDocument(
       id: id,
       title: title.trim().isEmpty ? 'Documento_$id' : title.trim(),
@@ -60,6 +62,7 @@ class DocumentStorage {
         sourcePages.length,
         (i) => 'memory://$id/page_$i',
       ),
+      contentHash: hash,
     );
 
     final current = loadDocumentsSync(prefs);
@@ -84,6 +87,10 @@ class DocumentStorage {
       _webMemoryPages[document.id] = List<Uint8List>.from(sourcePages);
     }
 
+    final hash = document.contentHash.isNotEmpty
+        ? document.contentHash
+        : DuplicateDetector.computeContentHash(fileBytes);
+
     final restored = AuraDocument(
       id: document.id,
       title: document.title,
@@ -98,6 +105,7 @@ class DocumentStorage {
         sourcePages.length,
         (i) => 'memory://${document.id}/page_$i',
       ),
+      contentHash: hash,
     );
 
     final updated = [restored, ...current]
@@ -122,6 +130,7 @@ class DocumentStorage {
       _webMemoryPages[existing.id] = List<Uint8List>.from(sourcePages);
     }
 
+    final hash = DuplicateDetector.computeContentHash(fileBytes);
     final updatedDoc = existing.copyWith(
       title: title.trim().isEmpty ? existing.title : title.trim(),
       category: category,
@@ -136,6 +145,7 @@ class DocumentStorage {
               (i) => 'memory://${existing.id}/page_$i',
             )
           : existing.sourcePagePaths,
+      contentHash: hash,
     );
 
     final current = loadDocumentsSync(prefs);

@@ -6,6 +6,7 @@ import '../scanner/scan_review_screen.dart';
 import '../scanner/services/scanner_engine.dart';
 import 'models/aura_document.dart';
 import 'providers/documents_provider.dart';
+import 'services/duplicate_detector.dart';
 
 class DocumentsScreen extends ConsumerStatefulWidget {
   const DocumentsScreen({super.key});
@@ -56,12 +57,161 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     }
   }
 
+  Future<void> _showDuplicatesSheet(List<DuplicateMatch> duplicates) async {
+    final colors = context.auraColors;
+    final textTheme = Theme.of(context).textTheme;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: colors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.copy_all_rounded,
+                      color: duplicates.isEmpty
+                          ? colors.success
+                          : colors.warning,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'AURA DUPLICATE',
+                        style: textTheme.titleMedium,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (duplicates.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      'Tu bóveda está limpia: no se detectaron documentos ni comprobantes repetidos.',
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  )
+                else ...[
+                  Text(
+                    'Detectamos ${duplicates.length} posible(s) documento(s) repetido(s) por huella de archivo o texto OCR:',
+                    style: textTheme.labelMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: duplicates.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (_, index) {
+                        final item = duplicates[index];
+                        final doc = item.existingDocument;
+                        return Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: colors.background,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: colors.border),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      doc.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: textTheme.titleMedium?.copyWith(
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      item.reason,
+                                      style: textTheme.labelMedium?.copyWith(
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Abrir',
+                                onPressed: () {
+                                  Navigator.pop(sheetContext);
+                                  context.push('/documents/view', extra: doc);
+                                },
+                                icon: Icon(
+                                  Icons.open_in_new_rounded,
+                                  size: 19,
+                                  color: colors.accent,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Eliminar duplicado',
+                                onPressed: () async {
+                                  await ref
+                                      .read(documentsProvider.notifier)
+                                      .deleteDocument(doc);
+                                  if (!sheetContext.mounted) return;
+                                  Navigator.pop(sheetContext);
+                                  if (!mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Duplicado "${doc.title}" eliminado.',
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 19,
+                                  color: colors.danger,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(sheetContext),
+                  child: const Text('Cerrar'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
     final allDocuments = ref.watch(documentsProvider);
     final query = ref.watch(documentsSearchQueryProvider);
+    final duplicates = DuplicateDetector.scanVaultForDuplicates(allDocuments);
 
     if (_searchController.text != query) {
       _searchController.value = TextEditingValue(
@@ -90,6 +240,19 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
         title: const Text('Documentos'),
         actions: [
           IconButton(
+            tooltip: 'AURA RADAR (Vencimientos)',
+            onPressed: () => context.push('/radar'),
+            icon: const Icon(Icons.radar_rounded),
+          ),
+          IconButton(
+            tooltip: 'AURA DUPLICATE (Revisar repetidos)',
+            onPressed: () => _showDuplicatesSheet(duplicates),
+            icon: Icon(
+              Icons.copy_all_rounded,
+              color: duplicates.isNotEmpty ? colors.warning : null,
+            ),
+          ),
+          IconButton(
             tooltip: 'Importar imágenes',
             onPressed: _importImages,
             icon: const Icon(Icons.upload_file_outlined),
@@ -99,7 +262,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
             child: TextField(
               controller: _searchController,
               onChanged: (value) => ref
@@ -123,6 +286,49 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
               ),
             ),
           ),
+          if (duplicates.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: InkWell(
+                onTap: () => _showDuplicatesSheet(duplicates),
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.warning.withAlpha(24),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: colors.warning.withAlpha(110)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.copy_all_rounded,
+                        size: 18,
+                        color: colors.warning,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'AURA DUPLICATE detectó ${duplicates.length} posible(s) repetido(s) • Toca para revisar',
+                          style: textTheme.labelMedium?.copyWith(
+                            color: colors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: colors.warning,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           SizedBox(
             height: 40,
             child: ListView.separated(

@@ -57,6 +57,7 @@ class DocumentIntelligence {
     final currency = _detectCurrency(upper);
     final taxId = _extractTaxOrId(upper);
     final detectedDate = _extractDate(cleaned);
+    final dueDate = _extractDueDate(lines, category);
     final totalAmount = _extractTotalAmount(lines);
     final vendor = _extractVendor(lines);
     final expenseCategory = _detectExpenseCategory(upper);
@@ -83,6 +84,7 @@ class DocumentIntelligence {
       vendor: vendor,
       date: detectedDate,
     );
+    final reminderTitle = _buildReminderTitle(category, vendor);
 
     return ExtractedDocumentData(
       rawText: cleaned,
@@ -91,6 +93,8 @@ class DocumentIntelligence {
       vendor: vendor,
       taxId: taxId,
       detectedDate: detectedDate,
+      dueDate: dueDate,
+      suggestedReminderTitle: reminderTitle,
       currency: currency,
       totalAmount: totalAmount,
       expenseCategory: expenseCategory,
@@ -189,26 +193,96 @@ class DocumentIntelligence {
     return null;
   }
 
-  static DateTime? _extractDate(String text) {
-    final dmy = _dmyDateRegex.firstMatch(text);
-    if (dmy != null) {
-      final day = int.parse(dmy.group(1)!);
-      final month = int.parse(dmy.group(2)!);
-      var year = int.parse(dmy.group(3)!);
+  static List<DateTime> _extractAllDates(String text) {
+    final found = <DateTime>[];
+    for (final m in _dmyDateRegex.allMatches(text)) {
+      final day = int.parse(m.group(1)!);
+      final month = int.parse(m.group(2)!);
+      var year = int.parse(m.group(3)!);
       if (year < 100) year += 2000;
       if (year >= 2000 && year <= 2100) {
-        return DateTime(year, month, day);
+        found.add(DateTime(year, month, day));
+      }
+    }
+    for (final m in _ymdDateRegex.allMatches(text)) {
+      final year = int.parse(m.group(1)!);
+      final month = int.parse(m.group(2)!);
+      final day = int.parse(m.group(3)!);
+      if (year >= 2000 && year <= 2100) {
+        found.add(DateTime(year, month, day));
+      }
+    }
+    return found;
+  }
+
+  static DateTime? _extractDate(String text) {
+    final all = _extractAllDates(text);
+    if (all.isEmpty) return null;
+    return all.first;
+  }
+
+  static DateTime? _extractDueDate(List<String> lines, String category) {
+    const dueKeywords = [
+      'VENCIMIENTO',
+      'FECHA DE VENC',
+      'VENCE',
+      'ULTIMO DIA',
+      'ÚLTIMO DÍA',
+      'FECHA LIMITE',
+      'FECHA LÍMITE',
+      'CADUCIDAD',
+      'CADUCA',
+      'VALIDO HASTA',
+      'VÁLIDO HASTA',
+      'VIGENCIA HASTA',
+      'FIN DE CONTRATO',
+      'FINALIZACION',
+      'FINALIZACIÓN',
+      'RENOVACION',
+      'RENOVACIÓN',
+      'GARANTIA',
+      'GARANTÍA',
+      'PAGO HASTA',
+    ];
+
+    for (var i = 0; i < lines.length; i++) {
+      final upper = lines[i].toUpperCase();
+      if (!dueKeywords.any(upper.contains)) continue;
+
+      final sameLineDates = _extractAllDates(lines[i]);
+      if (sameLineDates.isNotEmpty) return sameLineDates.last;
+
+      if (i + 1 < lines.length) {
+        final nextDates = _extractAllDates(lines[i + 1]);
+        if (nextDates.isNotEmpty) return nextDates.first;
       }
     }
 
-    final ymd = _ymdDateRegex.firstMatch(text);
-    if (ymd != null) {
-      final year = int.parse(ymd.group(1)!);
-      final month = int.parse(ymd.group(2)!);
-      final day = int.parse(ymd.group(3)!);
-      return DateTime(year, month, day);
+    // Respaldo inteligente para recibos/identidad/contratos con emisión y vencimiento
+    if (category == 'Recibos' ||
+        category == 'Identidad' ||
+        category == 'Contratos') {
+      final all = _extractAllDates(lines.join('\n'))
+        ..sort((a, b) => a.compareTo(b));
+      if (all.length >= 2 && all.last.isAfter(all.first)) {
+        return all.last;
+      }
     }
+
     return null;
+  }
+
+  static String _buildReminderTitle(String category, String? vendor) {
+    if (category == 'Identidad') return 'Caducidad de documento de identidad';
+    if (category == 'Contratos') {
+      return vendor != null && vendor.isNotEmpty
+          ? 'Renovación contrato • $vendor'
+          : 'Vencimiento de contrato';
+    }
+    if (vendor != null && vendor.isNotEmpty) {
+      return 'Vencimiento $vendor';
+    }
+    return 'Vencimiento $category';
   }
 
   static double? _parseNumber(String raw) {
@@ -277,7 +351,6 @@ class DocumentIntelligence {
     ];
     if (blocked.any(upper.contains)) return true;
 
-    // Evitar línea de efectivo recibido en boletas peruanas (ej. "SOLES 12.00")
     final trimmed = upper.trim();
     if (trimmed.startsWith('SOLES') && !trimmed.contains('TOTAL')) {
       return true;
@@ -357,7 +430,6 @@ class DocumentIntelligence {
           continue;
         }
 
-        // Si la etiqueta quedó sola, revisar las siguientes 1 o 2 líneas
         for (var offset = 1; offset <= 2 && (i + offset) < lines.length; offset++) {
           final nextLine = lines[i + offset];
           if (_isExcludedLine(nextLine.toUpperCase())) break;
@@ -375,7 +447,6 @@ class DocumentIntelligence {
           }
         }
       } else if (!_isExcludedLine(upper)) {
-        // Detectar montos explícitos con moneda y asteriscos (ej. S/ ******135.10)
         final sanitized = _sanitizeForAmounts(line);
         final currMatches = _currencyAmountRegex.allMatches(sanitized).toList();
         if (currMatches.isNotEmpty) {
@@ -407,7 +478,6 @@ class DocumentIntelligence {
       return candidates.first.amount;
     }
 
-    // Último respaldo: mayor importe decimal limpio fuera de fechas y tarifas
     double? maxDecimal;
     for (final line in lines) {
       final upper = line.toUpperCase();
