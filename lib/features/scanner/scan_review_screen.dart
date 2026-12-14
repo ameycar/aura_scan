@@ -13,6 +13,7 @@ import '../finance/providers/finance_provider.dart';
 import '../intelligence/models/extracted_document_data.dart';
 import '../intelligence/services/document_intelligence.dart';
 import '../intelligence/services/ocr_engine.dart';
+import '../privacy/privacy_redaction_screen.dart';
 import '../radar/providers/radar_provider.dart';
 import '../settings/providers/preferences_provider.dart';
 import 'perspective_crop_screen.dart';
@@ -463,6 +464,42 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
     }
   }
 
+  Future<void> _redactCurrent() async {
+    if (_pages.isEmpty || _isProcessing || _isSaving) return;
+    final page = _pages[_currentIndex];
+
+    final redactedBytes = await Navigator.of(context).push<Uint8List>(
+      MaterialPageRoute(
+        builder: (_) => PrivacyRedactionScreen(
+          imageBytes: page.processedBytes,
+        ),
+      ),
+    );
+
+    if (redactedBytes == null || !mounted) return;
+
+    // Quemamos la censura tanto en la vista procesada como en la base para que
+    // los datos ocultados no reaparezcan al cambiar de filtro.
+    setState(() {
+      _comparingOriginal = false;
+      page.originalBytes = redactedBytes;
+      page.processedBytes = redactedBytes;
+      page.quarterTurns = 0;
+      page.filter = ScanFilter.original;
+    });
+
+    if (OcrEngine.supportsLocalOcr && mounted) {
+      await _runLocalOcr();
+    }
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Censura AURA PRIVACY aplicada a esta página.'),
+      ),
+    );
+  }
+
   Future<void> _addPages({required bool fromCamera}) async {
     if (_isProcessing || _isSaving) return;
     try {
@@ -566,7 +603,6 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
         compression: _selectedCompression,
       );
 
-      // Verificación AURA DUPLICATE antes de guardar un documento nuevo
       if (!_isEditing) {
         final hash = DuplicateDetector.computeContentHash(exportBytes);
         final dup = DuplicateDetector.findCandidate(
@@ -887,6 +923,12 @@ class _ScanReviewScreenState extends ConsumerState<ScanReviewScreen> {
                           ),
                           const SizedBox(width: 6),
                         ],
+                        _FloatingToolButton(
+                          icon: Icons.privacy_tip_outlined,
+                          tooltip: 'Censurar datos (AURA PRIVACY)',
+                          onTap: _redactCurrent,
+                        ),
+                        const SizedBox(width: 6),
                         _FloatingToolButton(
                           icon: Icons.crop_rounded,
                           tooltip: 'Recortar bordes',

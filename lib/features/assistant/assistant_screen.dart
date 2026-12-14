@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:speech_to_text/speech_recognition_result.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 import '../../core/theme/app_theme.dart';
 import '../documents/providers/documents_provider.dart';
 import '../finance/providers/finance_provider.dart';
@@ -19,7 +21,13 @@ class AssistantScreen extends ConsumerStatefulWidget {
 class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   final TextEditingController _inputController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final SpeechToText _speech = SpeechToText();
+
   late final List<AssistantMessage> _messages;
+  bool _speechReady = false;
+  bool _isListening = false;
+  bool _voiceSubmitted = false;
+  String? _spanishLocaleId;
 
   @override
   void initState() {
@@ -29,16 +37,117 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         isUser: false,
         timestamp: DateTime.now(),
         text:
-            'Hola, soy AURA AI local. Puedo consultar tus documentos indexados con OCR, tus movimientos financieros y tus alertas de AURA RADAR sin enviar ningún dato fuera de tu dispositivo.\n\n¿Qué deseas consultar hoy?',
+            'Hola, soy AURA AI local. Puedo consultar tus documentos indexados con OCR, tus movimientos financieros y tus alertas de AURA RADAR sin enviar ningún dato fuera de tu dispositivo.\n\nEscribe o toca el micrófono de AURA VOICE para dictarme tu consulta.',
       ),
     ];
   }
 
   @override
   void dispose() {
+    if (_isListening) {
+      _speech.stop();
+    }
     _inputController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  Future<bool> _ensureSpeechInitialized() async {
+    if (_speechReady) return true;
+    try {
+      final available = await _speech.initialize(
+        onStatus: (status) {
+          if (!mounted) return;
+          if (status == 'done' || status == 'notListening') {
+            setState(() => _isListening = false);
+          }
+        },
+        onError: (_) {
+          if (!mounted) return;
+          setState(() => _isListening = false);
+        },
+      );
+      if (!available) return false;
+
+      try {
+        final locales = await _speech.locales();
+        for (final pref in const ['es_PE', 'es-PE', 'es_419', 'es_ES', 'es']) {
+          final match = locales.where(
+            (l) => l.localeId.toLowerCase().startsWith(pref.toLowerCase()),
+          );
+          if (match.isNotEmpty) {
+            _spanishLocaleId = match.first.localeId;
+            break;
+          }
+        }
+      } catch (_) {}
+
+      _speechReady = true;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _toggleVoiceListening() async {
+    if (_isListening) {
+      await _speech.stop();
+      if (!mounted) return;
+      setState(() => _isListening = false);
+      final spoken = _inputController.text.trim();
+      if (spoken.isNotEmpty && !_voiceSubmitted) {
+        _voiceSubmitted = true;
+        _sendPrompt(spoken);
+      }
+      return;
+    }
+
+    final ok = await _ensureSpeechInitialized();
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'AURA VOICE requiere permiso de micrófono o reconocimiento de voz disponible en el dispositivo.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    _voiceSubmitted = false;
+    setState(() => _isListening = true);
+
+    try {
+      await _speech.listen(
+        onResult: _onSpeechResult,
+        localeId: _spanishLocaleId,
+        listenFor: const Duration(seconds: 25),
+        pauseFor: const Duration(seconds: 4),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isListening = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo activar el micrófono: $e')),
+      );
+    }
+  }
+
+  void _onSpeechResult(SpeechRecognitionResult result) {
+    if (!mounted) return;
+    final words = result.recognizedWords.trim();
+    if (words.isNotEmpty) {
+      _inputController.value = TextEditingValue(
+        text: words,
+        selection: TextSelection.collapsed(offset: words.length),
+      );
+    }
+    if (result.finalResult && words.isNotEmpty && !_voiceSubmitted) {
+      _voiceSubmitted = true;
+      setState(() => _isListening = false);
+      _sendPrompt(words);
+    }
   }
 
   AssistantMessage? _tryAnswerRadarQuery(String query) {
@@ -89,6 +198,11 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   void _sendPrompt(String text) {
     final clean = text.trim();
     if (clean.isEmpty) return;
+
+    if (_isListening) {
+      _speech.stop();
+      _isListening = false;
+    }
 
     final docs = ref.read(documentsProvider);
     final txs = ref.read(financeProvider);
@@ -291,8 +405,40 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
               },
             ),
           ),
+          if (_isListening)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              color: colors.danger.withAlpha(24),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.graphic_eq_rounded,
+                    size: 18,
+                    color: colors.danger,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'AURA VOICE escuchando... habla tu consulta ahora',
+                      style: textTheme.labelMedium?.copyWith(
+                        color: colors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _toggleVoiceListening,
+                    child: const Text('Detener'),
+                  ),
+                ],
+              ),
+            ),
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
             decoration: BoxDecoration(
               color: colors.surface,
               border: Border(top: BorderSide(color: colors.border)),
@@ -301,24 +447,46 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
               top: false,
               child: Row(
                 children: [
+                  SizedBox(
+                    width: 46,
+                    height: 46,
+                    child: Material(
+                      color: _isListening
+                          ? colors.danger
+                          : colors.accent.withAlpha(26),
+                      borderRadius: BorderRadius.circular(10),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: _toggleVoiceListening,
+                        child: Icon(
+                          _isListening
+                              ? Icons.stop_rounded
+                              : Icons.mic_none_rounded,
+                          color: _isListening ? Colors.white : colors.accent,
+                          size: 22,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: TextField(
                       controller: _inputController,
                       textInputAction: TextInputAction.send,
                       onSubmitted: _sendPrompt,
                       decoration: const InputDecoration(
-                        hintText: 'Pregunta por gastos, facturas o vencimientos...',
+                        hintText: 'Escribe o dicta tu consulta...',
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   SizedBox(
-                    width: 48,
-                    height: 48,
+                    width: 46,
+                    height: 46,
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         padding: EdgeInsets.zero,
-                        minimumSize: const Size(48, 48),
+                        minimumSize: const Size(46, 46),
                       ),
                       onPressed: () => _sendPrompt(_inputController.text),
                       child: const Icon(Icons.send_rounded, size: 20),
