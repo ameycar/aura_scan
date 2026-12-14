@@ -44,6 +44,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  Future<void> _openBusinessHub() async {
+    final prefs = ref.read(preferencesProvider);
+    if (!prefs.businessModeEnabled) {
+      await ref
+          .read(preferencesProvider.notifier)
+          .setBusinessModeEnabled(true);
+    }
+    if (!mounted) return;
+    context.push('/business');
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.auraColors;
@@ -63,6 +74,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final upcomingAlerts =
         activeAlerts.where((a) => a.urgency == RadarUrgency.upcoming).length;
     final nextAlert = activeAlerts.isNotEmpty ? activeAlerts.first : null;
+
+    final statusLabel = prefs.onlineAiEnabled
+        ? 'Híbrido'
+        : (prefs.cloudSyncEnabled ? 'Respaldo' : 'Local');
+    final statusIcon = prefs.onlineAiEnabled
+        ? Icons.cloud_sync_outlined
+        : (prefs.cloudSyncEnabled
+            ? Icons.cloud_done_outlined
+            : Icons.shield_outlined);
 
     final heroGradient = colors.isExecutiveGold
         ? const LinearGradient(
@@ -185,15 +205,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          prefs.cloudSyncEnabled
-                              ? Icons.cloud_done_outlined
-                              : Icons.shield_outlined,
+                          statusIcon,
                           size: 14,
-                          color: colors.success,
+                          color: prefs.onlineAiEnabled
+                              ? colors.accent
+                              : colors.success,
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          prefs.cloudSyncEnabled ? 'Respaldo' : 'Local',
+                          statusLabel,
                           style: textTheme.labelMedium?.copyWith(
                             color: colors.textPrimary,
                           ),
@@ -483,6 +503,94 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             ),
                           ),
                         ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: colors.textSecondary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            // Hub único AURA BUSINESS (Extract, Compare, Proveedores e Informes)
+            Material(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                onTap: _openBusinessHub,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: prefs.businessModeEnabled
+                          ? colors.accent.withAlpha(140)
+                          : colors.border,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: colors.accent.withAlpha(26),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          Icons.business_center_outlined,
+                          color: colors.accent,
+                          size: 21,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              prefs.businessModeEnabled &&
+                                      prefs.businessName.isNotEmpty
+                                  ? 'AURA BUSINESS • ${prefs.businessName}'
+                                  : 'AURA BUSINESS • Hub Pro',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.titleMedium?.copyWith(
+                                fontSize: 14,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Excel contable, comparador, proveedores e informes PDF',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.labelMedium,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        margin: const EdgeInsets.only(right: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.accent.withAlpha(24),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          prefs.businessModeEnabled ? 'PRO' : 'ABRIR',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: colors.accent,
+                          ),
+                        ),
+                      ),
                       Icon(
                         Icons.chevron_right_rounded,
                         color: colors.textSecondary,

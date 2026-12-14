@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../features/assistant/assistant_screen.dart';
+import '../../features/business/business_hub_screen.dart';
 import '../../features/compare/compare_screen.dart';
 import '../../features/documents/document_viewer_screen.dart';
 import '../../features/documents/documents_screen.dart';
@@ -110,6 +111,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/compare',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const CompareScreen(),
+      ),
+      GoRoute(
+        path: '/business',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const BusinessHubScreen(),
       ),
     ],
   );

@@ -9,6 +9,7 @@ import '../finance/models/finance_transaction.dart';
 import '../finance/providers/finance_provider.dart';
 import '../intelligence/services/document_intelligence.dart';
 import '../intelligence/services/ocr_engine.dart';
+import '../privacy/privacy_redaction_screen.dart';
 import '../scanner/scan_review_screen.dart';
 import '../scanner/services/document_processor.dart';
 import 'data/document_storage.dart';
@@ -34,6 +35,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   bool _loading = true;
   bool _openingEditor = false;
   bool _runningOcr = false;
+  bool _runningPrivacy = false;
   int _reloadToken = 0;
 
   @override
@@ -54,10 +56,9 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
     });
   }
 
-  Future<void> _shareFile() async {
-    final data = _bytes;
-    if (data == null) return;
-    final safeName = _doc.title.replaceAll(RegExp(r'[^\w\-]'), '_');
+  Future<void> _shareBytes(Uint8List data, {String? customTitle}) async {
+    final baseTitle = customTitle ?? _doc.title;
+    final safeName = baseTitle.replaceAll(RegExp(r'[^\w\-]'), '_');
     if (_doc.isPdf) {
       await Printing.sharePdf(bytes: data, filename: '$safeName.pdf');
     } else if (_doc.isPng) {
@@ -69,7 +70,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
             name: '$safeName.png',
           ),
         ],
-        text: _doc.title,
+        text: baseTitle,
       );
     } else {
       await Share.shareXFiles(
@@ -80,8 +81,182 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
             name: '$safeName.jpg',
           ),
         ],
-        text: _doc.title,
+        text: baseTitle,
       );
+    }
+  }
+
+  Future<void> _shareFile() async {
+    final data = _bytes;
+    if (data == null) return;
+    await _shareBytes(data);
+  }
+
+  Future<void> _openQuickPrivacy() async {
+    if (_runningPrivacy || _openingEditor) return;
+    setState(() => _runningPrivacy = true);
+    try {
+      final pages = await DocumentStorage.readEditablePages(_doc);
+      if (!mounted) return;
+      if (pages.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudieron cargar páginas para censurar.'),
+          ),
+        );
+        return;
+      }
+
+      var targetIndex = 0;
+      if (pages.length > 1) {
+        final chosen = await showModalBottomSheet<int>(
+          context: context,
+          backgroundColor: context.auraColors.surface,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+          ),
+          builder: (modalContext) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 12),
+                Text(
+                  '¿Qué página deseas censurar?',
+                  style: Theme.of(modalContext).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                for (var i = 0; i < pages.length; i++)
+                  ListTile(
+                    leading: const Icon(Icons.description_outlined),
+                    title: Text('Página ${i + 1} de ${pages.length}'),
+                    onTap: () => Navigator.pop(modalContext, i),
+                  ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        );
+        if (chosen == null || !mounted) return;
+        targetIndex = chosen;
+      }
+
+      final redactedBytes = await Navigator.of(context).push<Uint8List>(
+        MaterialPageRoute(
+          builder: (_) => PrivacyRedactionScreen(
+            imageBytes: pages[targetIndex],
+          ),
+        ),
+      );
+      if (redactedBytes == null || !mounted) return;
+
+      final action = await showModalBottomSheet<String>(
+        context: context,
+        backgroundColor: context.auraColors.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        ),
+        builder: (modalContext) {
+          final colors = modalContext.auraColors;
+          final textTheme = Theme.of(modalContext).textTheme;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.shield_rounded, color: colors.accent),
+                      const SizedBox(width: 8),
+                      Text('AURA PRIVACY listo', style: textTheme.titleMedium),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Elige si quieres compartir solo una copia censurada (sin alterar tu original) o reemplazar el archivo en tu Bóveda.',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: colors.textSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: () => Navigator.pop(modalContext, 'share_copy'),
+                    icon: const Icon(Icons.share_outlined, size: 19),
+                    label: const Text('Compartir copia censurada'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.pop(modalContext, 'save'),
+                    icon: const Icon(Icons.save_outlined, size: 19),
+                    label: const Text('Guardar censura en este documento'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+
+      if (action == null || !mounted) return;
+
+      final updatedPages = List<Uint8List>.from(pages);
+      updatedPages[targetIndex] = redactedBytes;
+
+      final format = _doc.isPdf
+          ? ExportFormat.pdf
+          : (_doc.isPng ? ExportFormat.png : ExportFormat.jpg);
+      final rebuiltBytes = await DocumentProcessor.buildExportBytes(
+        processedPages: updatedPages,
+        format: format,
+        compression: CompressionPreset.standard,
+      );
+
+      if (action == 'share_copy') {
+        await _shareBytes(
+          rebuiltBytes,
+          customTitle: '${_doc.title}_censurado',
+        );
+        return;
+      }
+
+      var refreshedOcr = _doc.ocrText;
+      if (OcrEngine.supportsLocalOcr) {
+        try {
+          refreshedOcr = await OcrEngine.recognizePages(updatedPages);
+        } catch (_) {}
+      }
+
+      final updatedDoc = await ref
+          .read(documentsProvider.notifier)
+          .updateExistingDocument(
+            existing: _doc,
+            title: _doc.title,
+            category: _doc.category,
+            format: _doc.format,
+            pageCount: _doc.isPdf ? updatedPages.length : 1,
+            fileBytes: rebuiltBytes,
+            sourcePages: updatedPages,
+            ocrText: refreshedOcr,
+          );
+
+      if (!mounted) return;
+      setState(() => _doc = updatedDoc);
+      await _loadFile();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Documento actualizado con censura AURA PRIVACY.'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo censurar el documento: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _runningPrivacy = false);
     }
   }
 
@@ -546,13 +721,44 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
                 top: false,
                 child: Row(
                   children: [
+                    Tooltip(
+                      message: 'Censurar datos (AURA PRIVACY)',
+                      child: SizedBox(
+                        width: 48,
+                        height: 46,
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size(48, 46),
+                          ),
+                          onPressed: (_openingEditor || _runningPrivacy)
+                              ? null
+                              : _openQuickPrivacy,
+                          child: _runningPrivacy
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : Icon(
+                                  Icons.privacy_tip_outlined,
+                                  size: 20,
+                                  color: colors.accent,
+                                ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           minimumSize: const Size.fromHeight(46),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                         ),
-                        onPressed: _openingEditor ? null : _shareFile,
+                        onPressed: (_openingEditor || _runningPrivacy)
+                            ? null
+                            : _shareFile,
                         icon: const Icon(Icons.share_outlined, size: 19),
                         label: const Text(
                           'Compartir',
@@ -562,14 +768,16 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
                           minimumSize: const Size.fromHeight(46),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                         ),
-                        onPressed: _openingEditor ? null : _openEditor,
+                        onPressed: (_openingEditor || _runningPrivacy)
+                            ? null
+                            : _openEditor,
                         icon: _openingEditor
                             ? SizedBox(
                                 width: 18,
