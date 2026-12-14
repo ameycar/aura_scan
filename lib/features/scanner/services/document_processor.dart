@@ -289,10 +289,8 @@ List<double>? _detectPaperQuadCorners(
     for (var b = 0; b < bands; b++) {
       final sy0 = y0 + ((b * (y1 - y0)) ~/ bands);
       final sy1 = math.max(sy0 + 1, y0 + (((b + 1) * (y1 - y0)) ~/ bands));
-      final ym = (sy0 + sy1) ~/ 2;
 
       var x = xStart;
-      var found = false;
       while (fromLeft ? x < xEnd : x > xEnd) {
         var bright = 0;
         for (var y = sy0; y < sy1; y += math.max(1, (sy1 - sy0) ~/ 3)) {
@@ -302,12 +300,10 @@ List<double>? _detectPaperQuadCorners(
         }
         if (bright >= 2) {
           samples.add(x.toDouble());
-          found = true;
           break;
         }
         x += stepX;
       }
-      if (!found) continue;
     }
 
     if (samples.length < 10) return null;
@@ -324,7 +320,6 @@ List<double>? _detectPaperQuadCorners(
     for (var b = 0; b < bands; b++) {
       final sx0 = x0 + ((b * (x1 - x0)) ~/ bands);
       final sx1 = math.max(sx0 + 1, x0 + (((b + 1) * (x1 - x0)) ~/ bands));
-      final xm = (sx0 + sx1) ~/ 2;
 
       var y = yStart;
       while (fromTop ? y < yEnd : y > yEnd) {
@@ -340,7 +335,6 @@ List<double>? _detectPaperQuadCorners(
         }
         y += stepY;
       }
-      if (xm < 0) break;
     }
 
     if (samples.length < 10) return null;
@@ -382,7 +376,8 @@ List<double>? _detectPaperQuadCorners(
 
   final hasPerspectiveSkew =
       (tlX - blX).abs() >= 6.0 || (trX - brX).abs() >= 6.0;
-  final hasSideMargin = tlX > 4.0 || blX > 4.0 || trX < w - 5.0 || brX < w - 5.0;
+  final hasSideMargin =
+      tlX > 4.0 || blX > 4.0 || trX < w - 5.0 || brX < w - 5.0;
 
   if (!hasPerspectiveSkew && !hasSideMargin) {
     return null;
@@ -955,8 +950,6 @@ img.Image _applyDocumentScannerEnhancement(
 
       switch (filter) {
         case ScanFilter.magicColor:
-          // Curva "Mejorar Pro": blanquea el fondo y oscurece tinta térmica y QR
-          // sin lavar zonas con saturación real.
           final colorWeight = ((sat - 0.14) / 0.18).clamp(0.0, 1.0);
           final paperWeight = 1.0 - colorWeight;
 
@@ -1009,7 +1002,6 @@ img.Image _applyDocumentScannerEnhancement(
     }
   }
 
-  // Enfoque + engrosamiento sutil de trazos oscuros (erosión mínima en tinta)
   final double sharpAmount = switch (filter) {
     ScanFilter.magicColor => 0.85,
     ScanFilter.noShadows => 0.45,
