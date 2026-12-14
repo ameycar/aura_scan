@@ -74,6 +74,133 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  Future<void> _toggleOnlineAi(bool value) async {
+    if (!value) {
+      await ref.read(preferencesProvider.notifier).setOnlineAiEnabled(false);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Modo 100 % Offline activo. Ninguna consulta saldrá del dispositivo.'),
+        ),
+      );
+      return;
+    }
+
+    final colors = context.auraColors;
+    final textTheme = Theme.of(context).textTheme;
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: colors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (modalContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.auto_awesome_rounded, color: colors.accent),
+                  const SizedBox(width: 10),
+                  Text('Activar IA Online (Opcional)', style: textTheme.titleLarge),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '• Escaneo, recorte, OCR, AURA PRIVACY, AURA RADAR, EXTRACT y COMPARE siguen ejecutándose 100 % locales.\n'
+                '• El modo Online solo se usará cuando tú pulses explícitamente una herramienta avanzada en la nube (como traducción avanzada o conteo visual).\n'
+                '• Puedes desactivarlo en cualquier momento con un toque.',
+                style: textTheme.bodyMedium?.copyWith(
+                  color: colors.textSecondary,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(modalContext, true),
+                child: const Text('Autorizar modo híbrido (Local + Online)'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(modalContext, false),
+                child: const Text('Seguir 100 % Offline'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    await ref.read(preferencesProvider.notifier).setOnlineAiEnabled(true);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Modo IA Online (Opcional) habilitado bajo demanda.'),
+      ),
+    );
+  }
+
+  Future<void> _editBusinessProfile() async {
+    final prefs = ref.read(preferencesProvider);
+    final nameCtrl = TextEditingController(text: prefs.businessName);
+    final taxCtrl = TextEditingController(text: prefs.businessTaxId);
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Perfil AURA BUSINESS'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Estos datos se incluirán como encabezado en tus exportaciones contables (.xlsx y PDF).',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Nombre del negocio / Razón social',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: taxCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'RUC / NIT / ID Fiscal',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+
+    if (saved == true && mounted) {
+      await ref.read(preferencesProvider.notifier).setBusinessProfile(
+            name: nameCtrl.text,
+            taxId: taxCtrl.text,
+          );
+    }
+
+    nameCtrl.dispose();
+    taxCtrl.dispose();
+  }
+
   Future<void> _selectExecutiveGold() async {
     final prefs = ref.read(preferencesProvider);
     if (prefs.isAuraPlusUnlocked) {
@@ -396,10 +523,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                '• Escaneo, recorte, OCR e interpretación de facturas se ejecutan 100 % en este dispositivo.\n'
+                '• Escaneo, recorte, OCR, AURA PRIVACY, AURA RADAR, EXTRACT y COMPARE se ejecutan 100 % en este dispositivo.\n'
                 '• Ningún documento ni dato financiero se envía automáticamente a servidores externos.\n'
-                '• Si activas el respaldo opcional, tú eliges cuándo guardar tu archivo .aurabackup en tu propio Google Drive o PC.\n'
-                '• Los permisos de cámara, galería y biometría solo se utilizan cuando tú los autorizas.',
+                '• El modo IA Online es estrictamente opcional y solo actúa cuando tú lo habilitas y solicitas una acción avanzada.\n'
+                '• Si activas el respaldo opcional, tú eliges cuándo guardar tu archivo .aurabackup en tu propio Google Drive o PC.',
                 style: textTheme.bodyMedium?.copyWith(
                   color: colors.textSecondary,
                   height: 1.45,
@@ -433,6 +560,78 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
         children: [
+          Text(
+            'AURA BUSINESS E IA HÍBRIDA',
+            style: textTheme.labelMedium?.copyWith(
+              letterSpacing: 0.8,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: colors.border),
+            ),
+            child: Column(
+              children: [
+                SwitchListTile(
+                  secondary: Icon(
+                    Icons.business_center_outlined,
+                    color: prefs.businessModeEnabled
+                        ? colors.accent
+                        : colors.textSecondary,
+                  ),
+                  title: const Text('Modo AURA BUSINESS'),
+                  subtitle: Text(
+                    prefs.businessModeEnabled
+                        ? 'Activo • Herramientas para negocios, Excel contable y comparador'
+                        : 'Activa perfil comercial, RUC en informes y gestión de proveedores',
+                  ),
+                  value: prefs.businessModeEnabled,
+                  onChanged: (value) => ref
+                      .read(preferencesProvider.notifier)
+                      .setBusinessModeEnabled(value),
+                ),
+                if (prefs.businessModeEnabled) ...[
+                  const Divider(),
+                  ListTile(
+                    leading: Icon(Icons.storefront_outlined, color: colors.accent),
+                    title: const Text('Datos del negocio'),
+                    subtitle: Text(
+                      prefs.businessName.isNotEmpty
+                          ? '${prefs.businessName}${prefs.businessTaxId.isNotEmpty ? ' • RUC ${prefs.businessTaxId}' : ''}'
+                          : 'Configurar nombre comercial y RUC para encabezados',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: _editBusinessProfile,
+                  ),
+                ],
+                const Divider(),
+                SwitchListTile(
+                  secondary: Icon(
+                    prefs.onlineAiEnabled
+                        ? Icons.cloud_sync_outlined
+                        : Icons.shield_outlined,
+                    color: prefs.onlineAiEnabled
+                        ? colors.accent
+                        : colors.success,
+                  ),
+                  title: const Text('IA Online (Opcional)'),
+                  subtitle: Text(
+                    prefs.onlineAiEnabled
+                        ? 'Híbrido • Local por defecto + funciones avanzadas bajo demanda'
+                        : '100 % Offline • Máxima privacidad en tu dispositivo',
+                  ),
+                  value: prefs.onlineAiEnabled,
+                  onChanged: _toggleOnlineAi,
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
           Text(
             'APARIENCIA Y TEMAS',
             style: textTheme.labelMedium?.copyWith(

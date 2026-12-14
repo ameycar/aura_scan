@@ -10,6 +10,10 @@ class AppPreferences {
     this.biometricEnabled = false,
     this.isAuraPlusUnlocked = false,
     this.lastBackupAt,
+    this.onlineAiEnabled = false,
+    this.businessModeEnabled = false,
+    this.businessName = '',
+    this.businessTaxId = '',
   });
 
   final String currency; // PEN, USD, EUR
@@ -18,6 +22,10 @@ class AppPreferences {
   final bool biometricEnabled;
   final bool isAuraPlusUnlocked;
   final DateTime? lastBackupAt;
+  final bool onlineAiEnabled;
+  final bool businessModeEnabled;
+  final String businessName;
+  final String businessTaxId;
 
   bool get isVaultLockEnabled => vaultPin != null && vaultPin!.length == 4;
 
@@ -55,6 +63,10 @@ class AppPreferences {
     bool? biometricEnabled,
     bool? isAuraPlusUnlocked,
     DateTime? lastBackupAt,
+    bool? onlineAiEnabled,
+    bool? businessModeEnabled,
+    String? businessName,
+    String? businessTaxId,
   }) {
     return AppPreferences(
       currency: currency ?? this.currency,
@@ -63,6 +75,10 @@ class AppPreferences {
       biometricEnabled: biometricEnabled ?? this.biometricEnabled,
       isAuraPlusUnlocked: isAuraPlusUnlocked ?? this.isAuraPlusUnlocked,
       lastBackupAt: lastBackupAt ?? this.lastBackupAt,
+      onlineAiEnabled: onlineAiEnabled ?? this.onlineAiEnabled,
+      businessModeEnabled: businessModeEnabled ?? this.businessModeEnabled,
+      businessName: businessName ?? this.businessName,
+      businessTaxId: businessTaxId ?? this.businessTaxId,
     );
   }
 
@@ -74,6 +90,10 @@ class AppPreferences {
       'biometricEnabled': biometricEnabled,
       'isAuraPlusUnlocked': isAuraPlusUnlocked,
       'lastBackupAt': lastBackupAt?.toIso8601String(),
+      'onlineAiEnabled': onlineAiEnabled,
+      'businessModeEnabled': businessModeEnabled,
+      'businessName': businessName,
+      'businessTaxId': businessTaxId,
     };
   }
 
@@ -85,6 +105,10 @@ class AppPreferences {
       biometricEnabled: json['biometricEnabled'] as bool? ?? false,
       isAuraPlusUnlocked: json['isAuraPlusUnlocked'] as bool? ?? false,
       lastBackupAt: DateTime.tryParse(json['lastBackupAt'] as String? ?? ''),
+      onlineAiEnabled: json['onlineAiEnabled'] as bool? ?? false,
+      businessModeEnabled: json['businessModeEnabled'] as bool? ?? false,
+      businessName: json['businessName'] as String? ?? '',
+      businessTaxId: json['businessTaxId'] as String? ?? '',
     );
   }
 }
@@ -139,6 +163,26 @@ class PreferencesController extends Notifier<AppPreferences> {
 
   Future<void> markBackupCompleted() async {
     await _save(state.copyWith(lastBackupAt: DateTime.now()));
+  }
+
+  Future<void> setOnlineAiEnabled(bool enabled) async {
+    await _save(state.copyWith(onlineAiEnabled: enabled));
+  }
+
+  Future<void> setBusinessModeEnabled(bool enabled) async {
+    await _save(state.copyWith(businessModeEnabled: enabled));
+  }
+
+  Future<void> setBusinessProfile({
+    required String name,
+    required String taxId,
+  }) async {
+    await _save(
+      state.copyWith(
+        businessName: name.trim(),
+        businessTaxId: taxId.trim(),
+      ),
+    );
   }
 }
 

@@ -286,6 +286,31 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
               ),
             ),
           ),
+
+          // Accesos directos AURA EXTRACT (Excel) y AURA COMPARE
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _VaultActionPill(
+                    icon: Icons.table_view_rounded,
+                    label: 'Extract Excel',
+                    onTap: () => context.push('/extract'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _VaultActionPill(
+                    icon: Icons.compare_arrows_rounded,
+                    label: 'Comparar',
+                    onTap: () => context.push('/compare'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
           if (duplicates.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
@@ -415,6 +440,57 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
                   ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _VaultActionPill extends StatelessWidget {
+  const _VaultActionPill({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.auraColors;
+    return Material(
+      color: colors.surface,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: colors.border),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 17, color: colors.accent),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: colors.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
