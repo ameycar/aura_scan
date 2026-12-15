@@ -21,6 +21,7 @@ class PerspectiveCropScreen extends StatefulWidget {
 class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
   ui.Image? _decodedImage;
   bool _applying = false;
+  bool _detectingCorners = false;
   int? _activeHandle;
 
   // 4 esquinas normalizadas (0..1): TL, TR, BR, BL
@@ -35,6 +36,7 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
   void initState() {
     super.initState();
     _decodeImage();
+    _autoDetectCorners();
   }
 
   Future<void> _decodeImage() async {
@@ -46,6 +48,38 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
       return;
     }
     setState(() => _decodedImage = img);
+  }
+
+  Future<void> _autoDetectCorners({bool showFeedback = false}) async {
+    if (_detectingCorners) return;
+    setState(() => _detectingCorners = true);
+    try {
+      final detected = await DocumentProcessor.detectDocumentCorners(
+        widget.imageBytes,
+      );
+      if (!mounted) return;
+      if (detected != null && detected.length == 8) {
+        setState(() {
+          _corners = [
+            Offset(detected[0], detected[1]),
+            Offset(detected[2], detected[3]),
+            Offset(detected[4], detected[5]),
+            Offset(detected[6], detected[7]),
+          ];
+        });
+      } else if (showFeedback) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'El documento ya ocupa casi todo el encuadre; ajusta las esquinas manualmente si deseas.',
+            ),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _detectingCorners = false);
+    }
   }
 
   @override
@@ -182,6 +216,12 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
         title: const Text('Recortar y enderezar'),
         actions: [
           TextButton(
+            onPressed: (_applying || _detectingCorners)
+                ? null
+                : () => _autoDetectCorners(showFeedback: true),
+            child: const Text('Auto'),
+          ),
+          TextButton(
             onPressed: _applying ? null : _resetFull,
             child: const Text('Todo'),
           ),
@@ -192,7 +232,9 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
             child: Text(
-              'Arrastra los 4 círculos hasta las esquinas del documento para eliminar bordes y corregir perspectiva.',
+              _detectingCorners
+                  ? 'Detectando automáticamente las 4 esquinas de la hoja...'
+                  : 'Arrastra los 4 círculos hasta las esquinas del documento para eliminar bordes y corregir perspectiva.',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                     color: Colors.white70,
@@ -344,7 +386,6 @@ class _CropOverlayPainter extends CustomPainter {
       Paint()..color = Colors.black.withAlpha(140),
     );
 
-    // Rejilla guía interior sutil para alinear texto y márgenes
     final gridPaint = Paint()
       ..color = Colors.white.withAlpha(75)
       ..strokeWidth = 0.8;
@@ -359,7 +400,6 @@ class _CropOverlayPainter extends CustomPainter {
       canvas.drawLine(left, right, gridPaint);
     }
 
-    // Borde del polígono de recorte
     canvas.drawPath(
       quadPath,
       Paint()
@@ -368,7 +408,6 @@ class _CropOverlayPainter extends CustomPainter {
         ..strokeWidth = 2.4,
     );
 
-    // 4 manejadores circulares ergonómicos
     for (var i = 0; i < 4; i++) {
       final isActive = activeHandle == i;
       final radius = isActive ? 16.0 : 12.5;

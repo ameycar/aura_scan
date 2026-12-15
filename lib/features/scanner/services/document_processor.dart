@@ -126,6 +126,12 @@ class _EncodePngTask {
   final int maxDimension;
 }
 
+class _Pt {
+  const _Pt(this.x, this.y);
+  final double x;
+  final double y;
+}
+
 double _applyLevels(
   double value,
   double blackPoint,
@@ -246,7 +252,7 @@ Float32List _boxBlurScalarSeparable(
 
       if ((maxC - minC) <= 38) {
         lums.add(lum);
-        if (maxC >= 125) {
+        if (maxC >= 120) {
           sumR += r;
           sumG += g;
           sumB += b;
@@ -263,12 +269,766 @@ Float32List _boxBlurScalarSeparable(
   }
 
   if (brightCount > 25) {
-    final r = (sumR / brightCount).round().clamp(165, 252);
-    final g = (sumG / brightCount).round().clamp(165, 252);
-    final b = (sumB / brightCount).round().clamp(165, 252);
+    final r = (sumR / brightCount).round().clamp(160, 252);
+    final g = (sumG / brightCount).round().clamp(160, 252);
+    final b = (sumB / brightCount).round().clamp(160, 252);
     return (r, g, b, paperLum);
   }
   return (242, 242, 242, paperLum);
+}
+
+double _computeOtsuThreshold(Uint8List lum) {
+  final hist = Int32List(256);
+  for (var i = 0; i < lum.length; i++) {
+    hist[lum[i]]++;
+  }
+
+  final total = lum.length.toDouble();
+  var sumAll = 0.0;
+  for (var i = 0; i < 256; i++) {
+    sumAll += i * hist[i];
+  }
+
+  var sumB = 0.0;
+  var wB = 0.0;
+  var maxVar = -1.0;
+  var bestT = 128;
+
+  for (var t = 0; t < 256; t++) {
+    wB += hist[t];
+    if (wB == 0.0) continue;
+    final wF = total - wB;
+    if (wF == 0.0) break;
+
+    sumB += t * hist[t];
+    final mB = sumB / wB;
+    final mF = (sumAll - sumB) / wF;
+    final diff = mB - mF;
+    final betweenVar = wB * wF * diff * diff;
+    if (betweenVar > maxVar) {
+      maxVar = betweenVar;
+      bestT = t;
+    }
+  }
+  return bestT.toDouble();
+}
+
+Uint8List _erodeBinary(Uint8List src, int w, int h, int radius) {
+  final temp = Uint8List(w * h);
+  final dst = Uint8List(w * h);
+
+  // Replicamos borde para no encoger lados de la hoja pegados al marco
+  for (var y = 0; y < h; y++) {
+    final row = y * w;
+    for (var x = 0; x < w; x++) {
+      var val = 1;
+      for (var k = -radius; k <= radius; k++) {
+        final nx = (x + k).clamp(0, w - 1);
+        if (src[row + nx] == 0) {
+          val = 0;
+          break;
+        }
+      }
+      temp[row + x] = val;
+    }
+  }
+
+  for (var y = 0; y < h; y++) {
+    final row = y * w;
+    for (var x = 0; x < w; x++) {
+      var val = 1;
+      for (var k = -radius; k <= radius; k++) {
+        final ny = (y + k).clamp(0, h - 1);
+        if (temp[ny * w + x] == 0) {
+          val = 0;
+          break;
+        }
+      }
+      dst[row + x] = val;
+    }
+  }
+  return dst;
+}
+
+Uint8List _dilateBinary(Uint8List src, int w, int h, int radius) {
+  final temp = Uint8List(w * h);
+  final dst = Uint8List(w * h);
+
+  for (var y = 0; y < h; y++) {
+    final row = y * w;
+    for (var x = 0; x < w; x++) {
+      var val = 0;
+      for (var k = -radius; k <= radius; k++) {
+        final nx = (x + k).clamp(0, w - 1);
+        if (src[row + nx] != 0) {
+          val = 1;
+          break;
+        }
+      }
+      temp[row + x] = val;
+    }
+  }
+
+  for (var y = 0; y < h; y++) {
+    final row = y * w;
+    for (var x = 0; x < w; x++) {
+      var val = 0;
+      for (var k = -radius; k <= radius; k++) {
+        final ny = (y + k).clamp(0, h - 1);
+        if (temp[ny * w + x] != 0) {
+          val = 1;
+          break;
+        }
+      }
+      dst[row + x] = val;
+    }
+  }
+  return dst;
+}
+
+double _cross(_Pt o, _Pt a, _Pt b) {
+  return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+List<_Pt> _computeConvexHull(List<_Pt> pts) {
+  if (pts.length <= 3) return pts;
+  final sorted = List<_Pt>.from(pts)
+    ..sort((a, b) {
+      final c = a.x.compareTo(b.x);
+      return c != 0 ? c : a.y.compareTo(b.y);
+    });
+
+  final lower = <_Pt>[];
+  for (final p in sorted) {
+    while (lower.length >= 2 &&
+        _cross(lower[lower.length - 2], lower.last, p) <= 0) {
+      lower.removeLast();
+    }
+    lower.add(p);
+  }
+
+  final upper = <_Pt>[];
+  for (var i = sorted.length - 1; i >= 0; i--) {
+    final p = sorted[i];
+    while (upper.length >= 2 &&
+        _cross(upper[upper.length - 2], upper.last, p) <= 0) {
+      upper.removeLast();
+    }
+    upper.add(p);
+  }
+
+  lower.removeLast();
+  upper.removeLast();
+  return <_Pt>[...lower, ...upper];
+}
+
+double _quadArea(_Pt a, _Pt b, _Pt c, _Pt d) {
+  return 0.5 *
+      ((a.x * b.y - a.y * b.x) +
+              (b.x * c.y - b.y * c.x) +
+              (c.x * d.y - c.y * d.x) +
+              (d.x * a.y - d.y * a.x))
+          .abs();
+}
+
+List<_Pt> _findBestQuadFromHull(List<_Pt> hull) {
+  final n = hull.length;
+  if (n <= 4) return hull;
+
+  var idx = <int>[
+    0,
+    (n * 0.25).floor().clamp(1, n - 3),
+    (n * 0.50).floor().clamp(2, n - 2),
+    (n * 0.75).floor().clamp(3, n - 1),
+  ];
+
+  // Semilla inicial usando los 4 extremos diagonales
+  var tlI = 0;
+  var trI = 0;
+  var brI = 0;
+  var blI = 0;
+  var minSum = double.infinity;
+  var maxSum = -double.infinity;
+  var maxDiff = -double.infinity;
+  var minDiff = double.infinity;
+
+  for (var i = 0; i < n; i++) {
+    final p = hull[i];
+    final s = p.x + p.y;
+    final d = p.x - p.y;
+    if (s < minSum) {
+      minSum = s;
+      tlI = i;
+    }
+    if (s > maxSum) {
+      maxSum = s;
+      brI = i;
+    }
+    if (d > maxDiff) {
+      maxDiff = d;
+      trI = i;
+    }
+    if (d < minDiff) {
+      minDiff = d;
+      blI = i;
+    }
+  }
+
+  final unique = <int>{tlI, trI, brI, blI}.toList()..sort();
+  if (unique.length == 4) {
+    idx = unique;
+  }
+
+  // Optimización iterativa del cuadrilátero de área máxima sobre la envolvente
+  for (var pass = 0; pass < 4; pass++) {
+    var improved = false;
+    for (var slot = 0; slot < 4; slot++) {
+      final prev = idx[(slot + 3) % 4];
+      final next = idx[(slot + 1) % 4];
+      var bestK = idx[slot];
+      var bestA = _quadArea(
+        hull[idx[0]],
+        hull[idx[1]],
+        hull[idx[2]],
+        hull[idx[3]],
+      );
+
+      var k = (prev + 1) % n;
+      while (k != next) {
+        final cand = List<int>.from(idx);
+        cand[slot] = k;
+        final a = _quadArea(
+          hull[cand[0]],
+          hull[cand[1]],
+          hull[cand[2]],
+          hull[cand[3]],
+        );
+        if (a > bestA) {
+          bestA = a;
+          bestK = k;
+          improved = true;
+        }
+        k = (k + 1) % n;
+      }
+      idx[slot] = bestK;
+    }
+    if (!improved) break;
+  }
+
+  return <_Pt>[hull[idx[0]], hull[idx[1]], hull[idx[2]], hull[idx[3]]];
+}
+
+List<_Pt> _orderQuadCorners(List<_Pt> pts) {
+  final byY = List<_Pt>.from(pts)..sort((a, b) => a.y.compareTo(b.y));
+  final top = byY.sublist(0, 2)..sort((a, b) => a.x.compareTo(b.x));
+  final bot = byY.sublist(2, 4)..sort((a, b) => a.x.compareTo(b.x));
+  return <_Pt>[top[0], top[1], bot[1], bot[0]];
+}
+
+(_Pt, _Pt) _fitSideLine(_Pt a, _Pt b, List<_Pt> boundary) {
+  final dx = b.x - a.x;
+  final dy = b.y - a.y;
+  final len = math.sqrt(dx * dx + dy * dy);
+  if (len < 12.0) return (a, b);
+
+  final ux = dx / len;
+  final uy = dy / len;
+  final nx = -uy;
+  final ny = ux;
+  final maxPerp = math.max(4.5, len * 0.08);
+
+  final samples = <(double, double)>[];
+  for (final p in boundary) {
+    final px = p.x - a.x;
+    final py = p.y - a.y;
+    final t = px * ux + py * uy;
+    if (t < len * 0.12 || t > len * 0.88) continue;
+    final d = px * nx + py * ny;
+    if (d.abs() <= maxPerp) {
+      samples.add((t, d));
+    }
+  }
+
+  if (samples.length < 8) return (a, b);
+  samples.sort((p1, p2) => p1.$1.compareTo(p2.$1));
+
+  // Submuestreo uniforme a máximo 42 puntos para Theil-Sen ultrarrápido
+  final picked = <(double, double)>[];
+  final step = math.max(1, samples.length ~/ 42);
+  for (var i = 0; i < samples.length; i += step) {
+    picked.add(samples[i]);
+  }
+  if (picked.length < 6) return (a, b);
+
+  final slopes = <double>[];
+  final minDt = len * 0.08;
+  for (var i = 0; i < picked.length; i++) {
+    for (var j = i + 1; j < picked.length; j++) {
+      final dt = picked[j].$1 - picked[i].$1;
+      if (dt.abs() < minDt) continue;
+      final s = (picked[j].$2 - picked[i].$2) / dt;
+      if (s.abs() <= 0.35) slopes.add(s);
+    }
+  }
+
+  if (slopes.isEmpty) return (a, b);
+  slopes.sort();
+  final slope = slopes[slopes.length ~/ 2];
+
+  final intercepts = <double>[
+    for (final s in picked) s.$2 - slope * s.$1,
+  ]..sort();
+  final intercept = intercepts[intercepts.length ~/ 2];
+
+  final p0 = _Pt(a.x + nx * intercept, a.y + ny * intercept);
+  final endD = slope * len + intercept;
+  final p1 = _Pt(b.x + nx * endD, b.y + ny * endD);
+  return (p0, p1);
+}
+
+_Pt? _intersectLines((_Pt, _Pt) l1, (_Pt, _Pt) l2) {
+  final x1 = l1.$1.x;
+  final y1 = l1.$1.y;
+  final x2 = l1.$2.x;
+  final y2 = l1.$2.y;
+  final x3 = l2.$1.x;
+  final y3 = l2.$1.y;
+  final x4 = l2.$2.x;
+  final y4 = l2.$2.y;
+
+  final denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+  if (denom.abs() < 1e-6) return null;
+
+  final det1 = x1 * y2 - y1 * x2;
+  final det2 = x3 * y4 - y3 * x4;
+  final px = (det1 * (x3 - x4) - (x1 - x2) * det2) / denom;
+  final py = (det1 * (y3 - y4) - (y1 - y2) * det2) / denom;
+  return _Pt(px, py);
+}
+
+double _cornerAngleDeg(_Pt prev, _Pt curr, _Pt next) {
+  final v1x = prev.x - curr.x;
+  final v1y = prev.y - curr.y;
+  final v2x = next.x - curr.x;
+  final v2y = next.y - curr.y;
+  final l1 = math.sqrt(v1x * v1x + v1y * v1y);
+  final l2 = math.sqrt(v2x * v2x + v2y * v2y);
+  if (l1 < 1e-5 || l2 < 1e-5) return 0.0;
+  final cosA = ((v1x * v2x + v1y * v2y) / (l1 * l2)).clamp(-1.0, 1.0);
+  return math.acos(cosA) * (180.0 / math.pi);
+}
+
+bool _pointInConvexQuad(double px, double py, List<_Pt> q) {
+  final p = _Pt(px, py);
+  final c0 = _cross(q[0], q[1], p);
+  final c1 = _cross(q[1], q[2], p);
+  final c2 = _cross(q[2], q[3], p);
+  final c3 = _cross(q[3], q[0], p);
+  final allPos = c0 >= 0 && c1 >= 0 && c2 >= 0 && c3 >= 0;
+  final allNeg = c0 <= 0 && c1 <= 0 && c2 <= 0 && c3 <= 0;
+  return allPos || allNeg;
+}
+
+/// Detecta automáticamente las 4 esquinas normalizadas [x0,y0..x3,y3] (TL,TR,BR,BL)
+/// del documento principal separándolo de mesa oscura o teclado.
+List<double>? _detectDocumentQuad(
+  Uint8List rgb,
+  int w,
+  int h,
+  int paperR,
+  int paperG,
+  int paperB,
+  double paperLum,
+) {
+  if (w < 100 || h < 100 || paperLum < 110.0) return null;
+
+  // 1. Submuestreo rápido a grilla de trabajo (máx 240 px)
+  const maxWorkSide = 240;
+  final int sw;
+  final int sh;
+  if (w >= h) {
+    sw = math.min(w, maxWorkSide);
+    sh = math.max(32, (h * sw / w).round());
+  } else {
+    sh = math.min(h, maxWorkSide);
+    sw = math.max(32, (w * sh / h).round());
+  }
+
+  final sLum = Uint8List(sw * sh);
+  final sSat = Uint8List(sw * sh);
+  final sColorDist = Uint8List(sw * sh);
+
+  for (var sy = 0; sy < sh; sy++) {
+    final srcY = ((sy + 0.5) * h / sh).floor().clamp(0, h - 1);
+    final srcRow = srcY * w;
+    final dstRow = sy * sw;
+    for (var sx = 0; sx < sw; sx++) {
+      final srcX = ((sx + 0.5) * w / sw).floor().clamp(0, w - 1);
+      final idx = (srcRow + srcX) * 3;
+      final r = rgb[idx];
+      final g = rgb[idx + 1];
+      final b = rgb[idx + 2];
+      final lum = (0.299 * r + 0.587 * g + 0.114 * b).round().clamp(0, 255);
+      final maxC = math.max(r, math.max(g, b));
+      final minC = math.min(r, math.min(g, b));
+      final dist = (((r - paperR).abs() +
+                  (g - paperG).abs() +
+                  (b - paperB).abs()) /
+              3.0)
+          .round()
+          .clamp(0, 255);
+
+      sLum[dstRow + sx] = lum;
+      sSat[dstRow + sx] = maxC - minC;
+      sColorDist[dstRow + sx] = dist;
+    }
+  }
+
+  // 2. Umbral adaptativo (Otsu anclado al brillo real del papel)
+  final otsu = _computeOtsuThreshold(sLum);
+  final thresh = otsu.clamp(paperLum * 0.48, paperLum * 0.78);
+
+  // Verificar que exista fondo oscuro/externo real en el perímetro
+  var rimDark = 0;
+  var rimTotal = 0;
+  bool isOutsidePixel(int i) {
+    final lum = sLum[i];
+    if (lum < thresh) return true;
+    return sSat[i] > 42 && sColorDist[i] > 52 && lum < paperLum * 0.86;
+  }
+
+  for (var x = 0; x < sw; x++) {
+    if (isOutsidePixel(x)) rimDark++;
+    if (isOutsidePixel((sh - 1) * sw + x)) rimDark++;
+    rimTotal += 2;
+  }
+  for (var y = 0; y < sh; y++) {
+    if (isOutsidePixel(y * sw)) rimDark++;
+    if (isOutsidePixel(y * sw + sw - 1)) rimDark++;
+    rimTotal += 2;
+  }
+  if (rimTotal == 0 || (rimDark / rimTotal) < 0.05) return null;
+
+  // 3. Máscara inicial de papel + apertura morfológica (borra letras de teclado)
+  final rawMask = Uint8List(sw * sh);
+  for (var i = 0; i < rawMask.length; i++) {
+    rawMask[i] = isOutsidePixel(i) ? 0 : 1;
+  }
+
+  final opened = _dilateBinary(_erodeBinary(rawMask, sw, sh, 2), sw, sh, 2);
+
+  // 4. Conservar únicamente el componente conectado principal (la hoja)
+  final labels = Int32List(sw * sh);
+  final queue = Int32List(sw * sh);
+  var currentLabel = 0;
+  var bestLabel = 0;
+  var bestCentralScore = 0;
+  var bestTotalArea = 0;
+
+  final cx0 = (sw * 0.20).floor();
+  final cx1 = (sw * 0.80).ceil();
+  final cy0 = (sh * 0.20).floor();
+  final cy1 = (sh * 0.80).ceil();
+
+  for (var i = 0; i < opened.length; i++) {
+    if (opened[i] == 0 || labels[i] != 0) continue;
+    currentLabel++;
+    var head = 0;
+    var tail = 0;
+    queue[tail++] = i;
+    labels[i] = currentLabel;
+    var totalArea = 0;
+    var centralArea = 0;
+
+    while (head < tail) {
+      final p = queue[head++];
+      totalArea++;
+      final px = p % sw;
+      final py = p ~/ sw;
+      if (px >= cx0 && px < cx1 && py >= cy0 && py < cy1) {
+        centralArea++;
+      }
+
+      if (px > 0) {
+        final n = p - 1;
+        if (opened[n] != 0 && labels[n] == 0) {
+          labels[n] = currentLabel;
+          queue[tail++] = n;
+        }
+      }
+      if (px + 1 < sw) {
+        final n = p + 1;
+        if (opened[n] != 0 && labels[n] == 0) {
+          labels[n] = currentLabel;
+          queue[tail++] = n;
+        }
+      }
+      if (py > 0) {
+        final n = p - sw;
+        if (opened[n] != 0 && labels[n] == 0) {
+          labels[n] = currentLabel;
+          queue[tail++] = n;
+        }
+      }
+      if (py + 1 < sh) {
+        final n = p + sw;
+        if (opened[n] != 0 && labels[n] == 0) {
+          labels[n] = currentLabel;
+          queue[tail++] = n;
+        }
+      }
+    }
+
+    final score = centralArea * 3 + totalArea;
+    if (centralArea > 0 && score > bestCentralScore) {
+      bestCentralScore = score;
+      bestLabel = currentLabel;
+      bestTotalArea = totalArea;
+    }
+  }
+
+  final workArea = sw * sh;
+  if (bestLabel == 0 || bestTotalArea < workArea * 0.12) return null;
+
+  var docMask = Uint8List(workArea);
+  for (var i = 0; i < workArea; i++) {
+    docMask[i] = labels[i] == bestLabel ? 1 : 0;
+  }
+
+  // 5. Cierre suave + relleno de huecos internos (QR, textos, logos, firmas)
+  docMask = _erodeBinary(_dilateBinary(docMask, sw, sh, 2), sw, sh, 2);
+
+  final exterior = Uint8List(workArea);
+  var qHead = 0;
+  var qTail = 0;
+
+  void seedExterior(int p) {
+    if (docMask[p] == 0 && exterior[p] == 0) {
+      exterior[p] = 1;
+      queue[qTail++] = p;
+    }
+  }
+
+  for (var x = 0; x < sw; x++) {
+    seedExterior(x);
+    seedExterior((sh - 1) * sw + x);
+  }
+  for (var y = 0; y < sh; y++) {
+    seedExterior(y * sw);
+    seedExterior(y * sw + sw - 1);
+  }
+
+  while (qHead < qTail) {
+    final p = queue[qHead++];
+    final px = p % sw;
+    final py = p ~/ sw;
+    if (px > 0) seedExterior(p - 1);
+    if (px + 1 < sw) seedExterior(p + 1);
+    if (py > 0) seedExterior(p - sw);
+    if (py + 1 < sh) seedExterior(p + sw);
+  }
+
+  var filledArea = 0;
+  for (var i = 0; i < workArea; i++) {
+    if (exterior[i] == 0) {
+      docMask[i] = 1;
+      filledArea++;
+    }
+  }
+
+  if (filledArea < workArea * 0.14 || filledArea > workArea * 0.985) {
+    return null;
+  }
+
+  // 6. Contorno + envolvente convexa + ajuste de 4 rectas exactas
+  final boundary = <_Pt>[];
+  for (var y = 0; y < sh; y++) {
+    final row = y * sw;
+    for (var x = 0; x < sw; x++) {
+      final p = row + x;
+      if (docMask[p] == 0) continue;
+      final isEdge = x == 0 ||
+          x == sw - 1 ||
+          y == 0 ||
+          y == sh - 1 ||
+          docMask[p - 1] == 0 ||
+          docMask[p + 1] == 0 ||
+          docMask[p - sw] == 0 ||
+          docMask[p + sw] == 0;
+      if (isEdge) {
+        boundary.add(_Pt(x.toDouble(), y.toDouble()));
+      }
+    }
+  }
+
+  if (boundary.length < 20) return null;
+  final hull = _computeConvexHull(boundary);
+  if (hull.length < 4) return null;
+
+  final hullQuad = _orderQuadCorners(_findBestQuadFromHull(hull));
+  final topLine = _fitSideLine(hullQuad[0], hullQuad[1], boundary);
+  final rightLine = _fitSideLine(hullQuad[1], hullQuad[2], boundary);
+  final botLine = _fitSideLine(hullQuad[2], hullQuad[3], boundary);
+  final leftLine = _fitSideLine(hullQuad[3], hullQuad[0], boundary);
+
+  final maxJump = math.max(sw, sh) * 0.12;
+  _Pt pickCorner(_Pt? inter, _Pt fallback) {
+    if (inter == null) return fallback;
+    final dist = math.sqrt(
+      (inter.x - fallback.x) * (inter.x - fallback.x) +
+          (inter.y - fallback.y) * (inter.y - fallback.y),
+    );
+    return dist <= maxJump ? inter : fallback;
+  }
+
+  var tl = pickCorner(_intersectLines(leftLine, topLine), hullQuad[0]);
+  var tr = pickCorner(_intersectLines(topLine, rightLine), hullQuad[1]);
+  var br = pickCorner(_intersectLines(rightLine, botLine), hullQuad[2]);
+  var bl = pickCorner(_intersectLines(botLine, leftLine), hullQuad[3]);
+
+  // Micro-recorte interno (~1.5 px en grilla) solo en lados que NO tocan el borde
+  // del encuadre, evitando cualquier filo negro residual de mesa.
+  final cx = (tl.x + tr.x + br.x + bl.x) * 0.25;
+  final cy = (tl.y + tr.y + br.y + bl.y) * 0.25;
+
+  _Pt nudgeInward(_Pt p) {
+    var nx = p.x.clamp(0.0, (sw - 1).toDouble());
+    var ny = p.y.clamp(0.0, (sh - 1).toDouble());
+    final vx = cx - nx;
+    final vy = cy - ny;
+    final vl = math.sqrt(vx * vx + vy * vy);
+    if (vl > 1.0) {
+      if (nx > 2.5 && nx < sw - 3.5) {
+        nx = (nx + (vx / vl) * 1.4).clamp(0.0, (sw - 1).toDouble());
+      } else {
+        nx = nx <= 2.5 ? 0.0 : (sw - 1).toDouble();
+      }
+      if (ny > 2.5 && ny < sh - 3.5) {
+        ny = (ny + (vy / vl) * 1.4).clamp(0.0, (sh - 1).toDouble());
+      } else {
+        ny = ny <= 2.5 ? 0.0 : (sh - 1).toDouble();
+      }
+    }
+    return _Pt(nx, ny);
+  }
+
+  final quad = _orderQuadCorners(<_Pt>[
+    nudgeInward(tl),
+    nudgeInward(tr),
+    nudgeInward(br),
+    nudgeInward(bl),
+  ]);
+  tl = quad[0];
+  tr = quad[1];
+  br = quad[2];
+  bl = quad[3];
+
+  // 7. Validación geométrica estricta + consistencia con la máscara del papel
+  final qArea = _quadArea(tl, tr, br, bl);
+  if (qArea < workArea * 0.14 || qArea > workArea * 0.975) return null;
+
+  final angles = [
+    _cornerAngleDeg(bl, tl, tr),
+    _cornerAngleDeg(tl, tr, br),
+    _cornerAngleDeg(tr, br, bl),
+    _cornerAngleDeg(br, bl, tl),
+  ];
+  for (final a in angles) {
+    if (a < 58.0 || a > 122.0) return null;
+  }
+
+  double segLen(_Pt a, _Pt b) =>
+      math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
+
+  final topL = segLen(tl, tr);
+  final botL = segLen(bl, br);
+  final leftL = segLen(tl, bl);
+  final rightL = segLen(tr, br);
+
+  if (math.min(topL, botL) / math.max(topL, botL) < 0.52) return null;
+  if (math.min(leftL, rightL) / math.max(leftL, rightL) < 0.52) return null;
+
+  var inQuad = 0;
+  var paperTotal = 0;
+  var paperInQuad = 0;
+  for (var y = 0; y < sh; y += 2) {
+    final row = y * sw;
+    for (var x = 0; x < sw; x += 2) {
+      final isPaper = docMask[row + x] != 0;
+      final inside = _pointInConvexQuad(x.toDouble(), y.toDouble(), quad);
+      if (isPaper) paperTotal++;
+      if (inside) inQuad++;
+      if (isPaper && inside) paperInQuad++;
+    }
+  }
+
+  if (inQuad == 0 || paperTotal == 0) return null;
+  final precision = paperInQuad / inQuad;
+  final recall = paperInQuad / paperTotal;
+  if (precision < 0.84 || recall < 0.86) return null;
+
+  final maxX = (sw - 1).toDouble();
+  final maxY = (sh - 1).toDouble();
+
+  final corners = <double>[
+    (tl.x / maxX).clamp(0.0, 1.0),
+    (tl.y / maxY).clamp(0.0, 1.0),
+    (tr.x / maxX).clamp(0.0, 1.0),
+    (tr.y / maxY).clamp(0.0, 1.0),
+    (br.x / maxX).clamp(0.0, 1.0),
+    (br.y / maxY).clamp(0.0, 1.0),
+    (bl.x / maxX).clamp(0.0, 1.0),
+    (bl.y / maxY).clamp(0.0, 1.0),
+  ];
+
+  // Verificar que exista un recorte o enderezado real significativo (>= 2.2%)
+  final maxShift = [
+    corners[0],
+    corners[1],
+    1.0 - corners[2],
+    corners[3],
+    1.0 - corners[4],
+    1.0 - corners[5],
+    corners[6],
+    1.0 - corners[7],
+  ].reduce(math.max);
+  if (maxShift < 0.022) return null;
+
+  return corners;
+}
+
+List<double>? _detectCornersIsolate(Uint8List bytes) {
+  final decoded = img.decodeImage(bytes);
+  if (decoded == null || decoded.width < 100 || decoded.height < 100) {
+    return null;
+  }
+
+  final w = decoded.width;
+  final h = decoded.height;
+  final scale =
+      decoded.maxChannelValue > 0 ? 255.0 / decoded.maxChannelValue : 1.0;
+
+  final rgb = Uint8List(w * h * 3);
+  var pos = 0;
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final p = decoded.getPixel(x, y);
+      rgb[pos++] = (p.r * scale).round().clamp(0, 255);
+      rgb[pos++] = (p.g * scale).round().clamp(0, 255);
+      rgb[pos++] = (p.b * scale).round().clamp(0, 255);
+    }
+  }
+
+  final bgInfo = _estimatePaperBackground(rgb, w, h);
+  return _detectDocumentQuad(
+    rgb,
+    w,
+    h,
+    bgInfo.$1,
+    bgInfo.$2,
+    bgInfo.$3,
+    bgInfo.$4,
+  );
 }
 
 Float64List? _solveHomography(
@@ -459,8 +1219,6 @@ Uint8List _warpQuadWithRgb(
   return Uint8List.fromList(img.encodeJpg(output, quality: 96));
 }
 
-/// Recorta únicamente franjas rectas externas de mesa/fondo oscuro (sin torcer
-/// ni deformar la geometría de la hoja). Devuelve (left, top, right, bottom).
 (int, int, int, int) _findStraightBorderTrim(
   Uint8List rgb,
   int w,
@@ -480,8 +1238,8 @@ Uint8List _warpQuadWithRgb(
   }
 
   final darkCut = math.min(132.0, paperLum * 0.62);
-  final maxTrimX = (w * 0.08).floor();
-  final maxTrimY = (h * 0.08).floor();
+  final maxTrimX = (w * 0.12).floor();
+  final maxTrimY = (h * 0.12).floor();
 
   bool isOuterBgPixel(int x, int y) {
     final idx = (y * w + x) * 3;
@@ -540,7 +1298,6 @@ Uint8List _warpQuadWithRgb(
     cropB--;
   }
 
-  // Pequeño margen extra de 2 px solo en los lados donde sí se detectó fondo
   if (cropL > 0) cropL = math.min(maxTrimX, cropL + 2);
   if (cropR < w - 1) cropR = math.max(w - 1 - maxTrimX, cropR - 2);
   if (cropT > 0) cropT = math.min(maxTrimY, cropT + 2);
@@ -590,10 +1347,23 @@ StraightenResult _straightenAndTrimIsolate(_StraightenTrimTask task) {
   final bgB = bgInfo.$3;
   final paperLum = bgInfo.$4;
 
+  // 1. Detección automática real de las 4 esquinas de la hoja + perspectiva frontal
+  final quad = _detectDocumentQuad(rgb, w, h, bgR, bgG, bgB, paperLum);
+  if (quad != null) {
+    final warped = _warpQuadWithRgb(rgb, w, h, quad, task.maxDimension);
+    if (warped.isNotEmpty) {
+      return StraightenResult(
+        bytes: warped,
+        didPerspectiveWarp: true,
+        correctedSkewDeg: 0.0,
+      );
+    }
+  }
+
   var changed = false;
   var appliedAngle = 0.0;
 
-  // 1. Rotación segura únicamente cuando las líneas de texto están inclinadas
+  // 2. Respaldo para hojas ya encuadradas: girar solo si el texto está inclinado
   final angleDeg = task.skewAngleDeg;
   if (angleDeg.abs() >= 1.2 && angleDeg.abs() <= 14.0) {
     final theta = -angleDeg * (math.pi / 180.0);
@@ -674,7 +1444,7 @@ StraightenResult _straightenAndTrimIsolate(_StraightenTrimTask task) {
     appliedAngle = angleDeg;
   }
 
-  // 2. Recorte recto estricto de filos externos de mesa (cero deformación)
+  // 3. Recorte recto de filos externos residuales
   final trim = _findStraightBorderTrim(rgb, w, h, bgR, bgG, bgB, paperLum);
   final cropL = trim.$1;
   final cropT = trim.$2;
@@ -712,8 +1482,6 @@ StraightenResult _straightenAndTrimIsolate(_StraightenTrimTask task) {
   );
 }
 
-/// Limpia a blanco puro únicamente sombras/cuñas neutras (gris o negro)
-/// conectadas al borde exterior, protegiendo encabezados a color, texto y QR.
 void _cleanBorderStains(Uint8List rgb, int w, int h) {
   if (w < 64 || h < 64) return;
 
@@ -1239,6 +2007,10 @@ Uint8List _processImageIsolate(_ImageEditTask task) {
 }
 
 class DocumentProcessor {
+  static Future<List<double>?> detectDocumentCorners(Uint8List bytes) {
+    return compute(_detectCornersIsolate, bytes);
+  }
+
   static Future<StraightenResult> straightenAndTrim({
     required Uint8List bytes,
     required double skewAngleDeg,
