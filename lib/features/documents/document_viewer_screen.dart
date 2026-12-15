@@ -12,6 +12,7 @@ import '../intelligence/services/ocr_engine.dart';
 import '../privacy/privacy_redaction_screen.dart';
 import '../scanner/scan_review_screen.dart';
 import '../scanner/services/document_processor.dart';
+import '../translate/translate_screen.dart';
 import 'data/document_storage.dart';
 import 'models/aura_document.dart';
 import 'providers/documents_provider.dart';
@@ -90,6 +91,24 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
     final data = _bytes;
     if (data == null) return;
     await _shareBytes(data);
+  }
+
+  Future<void> _openTranslate() async {
+    if (_runningOcr) return;
+    var text = _doc.ocrText.trim();
+    if (text.isEmpty && OcrEngine.supportsLocalOcr) {
+      await _runOcrOnSavedDocument();
+      if (!mounted) return;
+      text = _doc.ocrText.trim();
+    }
+    if (!mounted) return;
+    await context.push(
+      '/translate',
+      extra: TranslateScreenArgs(
+        initialText: text,
+        documentTitle: _doc.title,
+      ),
+    );
   }
 
   Future<void> _openQuickPrivacy() async {
@@ -414,7 +433,22 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
                   const SizedBox(height: 14),
                   Row(
                     children: [
-                      if (analysis.totalAmount != null)
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            _openTranslate();
+                          },
+                          icon: const Icon(Icons.translate_rounded, size: 18),
+                          label: const Text(
+                            'Traducir',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      if (analysis.totalAmount != null) ...[
+                        const SizedBox(width: 8),
                         Expanded(
                           child: ElevatedButton.icon(
                             onPressed: () async {
@@ -443,9 +477,14 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
                               );
                             },
                             icon: const Icon(Icons.add_chart_rounded, size: 18),
-                            label: const Text('Confirmar en Finanzas'),
+                            label: const Text(
+                              'Finanzas',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
+                      ],
                     ],
                   ),
                 ],
@@ -585,6 +624,14 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Traducir documento (AURA TRANSLATE)',
+            onPressed: _runningOcr ? null : _openTranslate,
+            icon: Icon(
+              Icons.translate_rounded,
+              color: colors.accent,
+            ),
+          ),
+          IconButton(
             tooltip: 'Texto OCR e Inteligencia',
             onPressed: _runningOcr ? null : _openOcrInsightsSheet,
             icon: Icon(
@@ -645,7 +692,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
                         _runningOcr
                             ? 'Leyendo texto OCR en el dispositivo...'
                             : (hasOcr
-                                ? 'OCR indexado • Toca para ver, copiar o pasar a Finanzas'
+                                ? 'OCR indexado • Ver texto, traducir o pasar a Finanzas'
                                 : (OcrEngine.supportsLocalOcr
                                     ? 'Sin OCR aún • Toca aquí para extraer texto local'
                                     : 'Ver panel de texto e inteligencia local')),

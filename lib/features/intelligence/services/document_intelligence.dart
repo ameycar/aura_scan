@@ -258,7 +258,6 @@ class DocumentIntelligence {
       }
     }
 
-    // Respaldo inteligente para recibos/identidad/contratos con emisión y vencimiento
     if (category == 'Recibos' ||
         category == 'Identidad' ||
         category == 'Contratos') {
@@ -341,6 +340,14 @@ class DocumentIntelligence {
       'TARIFA',
       'SUBSIDIO',
       'DESCUENTO',
+      'DSCTO',
+      'DSTO',
+      'DCTO',
+      'DESC.',
+      'P.UNIT',
+      'P. UNIT',
+      'P UNIT',
+      'PRECIO UNIT',
       'RESOLUCION',
       'RESOLUCIÓN',
       'PORCENTAJE',
@@ -386,7 +393,11 @@ class DocumentIntelligence {
     ];
     if (tier2.any(upper.contains)) return 85;
 
-    if (upper.contains('TOTAL')) return 70;
+    if (upper.contains('TOTAL') ||
+        upper.contains('T0TAL') ||
+        RegExp(r'\b[1I]OTAL\b').hasMatch(upper)) {
+      return 70;
+    }
     return 0;
   }
 

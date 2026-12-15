@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../documents/providers/documents_provider.dart';
 import '../extract/services/extract_engine.dart';
 import '../finance/providers/finance_provider.dart';
+import '../inventory/providers/inventory_provider.dart';
 import '../radar/models/radar_alert.dart';
 import '../radar/providers/radar_provider.dart';
 import '../settings/providers/preferences_provider.dart';
@@ -160,6 +161,7 @@ class _BusinessHubScreenState extends ConsumerState<BusinessHubScreen> {
     final docs = ref.watch(documentsProvider);
     final txs = ref.watch(financeProvider);
     final alerts = ref.watch(radarProvider);
+    final inventoryItems = ref.watch(inventoryProvider);
 
     final snapshot = BusinessReportService.buildSnapshot(
       documents: docs,
@@ -169,6 +171,7 @@ class _BusinessHubScreenState extends ConsumerState<BusinessHubScreen> {
     final urgentAlerts = alerts
         .where((a) => !a.isCompleted && a.urgency == RadarUrgency.urgent)
         .length;
+    final lowStockCount = inventoryItems.where((i) => i.isLowStock).length;
 
     final maxVendorTotal = snapshot.vendors.isNotEmpty
         ? snapshot.vendors.first.totalAmount
@@ -337,6 +340,23 @@ class _BusinessHubScreenState extends ConsumerState<BusinessHubScreen> {
                 subtitle: 'Cotizaciones y contratos',
                 badge: '2 docs',
                 onTap: () => context.push('/compare'),
+              ),
+              _BusinessToolCard(
+                icon: Icons.inventory_2_outlined,
+                title: 'AURA INVENTORY',
+                subtitle: 'Barras, QR y stock',
+                badge: lowStockCount > 0
+                    ? '$lowStockCount bajo'
+                    : '${inventoryItems.length} ítems',
+                badgeColor: lowStockCount > 0 ? colors.danger : colors.accent,
+                onTap: () => context.push('/inventory'),
+              ),
+              _BusinessToolCard(
+                icon: Icons.translate_rounded,
+                title: 'AURA TRANSLATE',
+                subtitle: 'Documentos e idiomas',
+                badge: '12 idiomas',
+                onTap: () => context.push('/translate'),
               ),
               _BusinessToolCard(
                 icon: Icons.radar_rounded,
