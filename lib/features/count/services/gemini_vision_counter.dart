@@ -110,6 +110,22 @@ class GeminiVisionCounter {
     return compute(_buildThumbnailBase64Isolate, bytes);
   }
 
+  static String _extractGoogleErrorMessage(String body, int statusCode) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) {
+        final err = decoded['error'];
+        if (err is Map<String, dynamic>) {
+          final msg = (err['message'] as String?)?.trim();
+          if (msg != null && msg.isNotEmpty) {
+            return 'Error Visión IA ($statusCode):$msg';
+          }
+        }
+      }
+    } catch (_) {}
+    return 'Error del servidor de Visión IA ($statusCode).';
+  }
+
   static Future<VisionCountResult> countObjects({
     required Uint8List bytes,
     required String apiKey,
@@ -122,7 +138,8 @@ class GeminiVisionCounter {
     if (cleanKey.isEmpty) {
       throw Exception('Configura tu Gemini API Key en Ajustes para usar Visión IA.');
     }
-    final cleanModel = model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
+    final preferredModel =
+        model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
     final isSampleMode = sampleX != null && sampleY != null;
 
     final preparedBytes = await compute(
@@ -139,10 +156,6 @@ class GeminiVisionCounter {
       targetDescription: targetDescription.trim(),
       sampleX: sampleX,
       sampleY: sampleY,
-    );
-
-    final uri = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=${Uri.encodeQueryComponent(cleanKey)}',
     );
 
     final payload = {
@@ -188,33 +201,56 @@ class GeminiVisionCounter {
       },
     };
 
-    final response = await http
-        .post(
-          uri,
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode(payload),
-        )
-        .timeout(const Duration(seconds: 45));
+    final candidateModels = <String>{
+      preferredModel,
+      'gemini-2.5-flash',
+      'gemini-2.5-pro',
+      'gemini-2.0-flash',
+    }.toList();
 
-    if (response.statusCode == 400 ||
-        response.statusCode == 401 ||
-        response.statusCode == 403) {
+    http.Response? response;
+    var activeModel = preferredModel;
+
+    for (final candidate in candidateModels) {
+      activeModel = candidate;
+      final uri = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/$candidate:generateContent?key=${Uri.encodeQueryComponent(cleanKey)}',
+      );
+      final resp = await http
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 45));
+
+      response = resp;
+      if (resp.statusCode != 404) {
+        break;
+      }
+    }
+
+    final finalResp = response!;
+
+    if (finalResp.statusCode == 400 ||
+        finalResp.statusCode == 401 ||
+        finalResp.statusCode == 403) {
       throw Exception(
-        'Clave Gemini rechazada (${response.statusCode}). Verifica tu API Key en Ajustes.',
+        _extractGoogleErrorMessage(finalResp.body, finalResp.statusCode),
       );
     }
-    if (response.statusCode == 429) {
+    if (finalResp.statusCode == 429) {
       throw Exception(
         'Límite temporal de consultas alcanzado (429). Espera unos segundos e intenta de nuevo.',
       );
     }
-    if (response.statusCode != 200) {
+    if (finalResp.statusCode != 200) {
       throw Exception(
-        'Error del servidor de Visión IA (${response.statusCode}).',
+        _extractGoogleErrorMessage(finalResp.body, finalResp.statusCode),
       );
     }
 
-    final root = jsonDecode(response.body) as Map<String, dynamic>;
+    final root = jsonDecode(finalResp.body) as Map<String, dynamic>;
     final candidates = (root['candidates'] as List<dynamic>?) ?? const [];
     if (candidates.isEmpty) {
       throw Exception('La IA no devolvió resultado para esta imagen.');
@@ -289,7 +325,7 @@ class GeminiVisionCounter {
               : (isSampleMode ? 'Objetos similares' : 'Objetos detectados')),
       confidence: confidence,
       notes: notes,
-      modelUsed: cleanModel,
+      modelUsed: activeModel,
     );
   }
 
