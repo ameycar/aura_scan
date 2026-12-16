@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
@@ -88,14 +89,17 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                     child: Icon(Icons.camera_alt_outlined, color: colors.accent),
                   ),
                   title: const Text('Usar cámara'),
-                  subtitle: const Text('Foto rápida al código EAN, UPC, Code128 o QR'),
+                  subtitle: const Text(
+                    'Foto rápida al código EAN, UPC, Code128 o QR',
+                  ),
                   onTap: () => Navigator.pop(sheetContext, 'camera'),
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: CircleAvatar(
                     backgroundColor: colors.accent.withAlpha(26),
-                    child: Icon(Icons.photo_library_outlined, color: colors.accent),
+                    child:
+                        Icon(Icons.photo_library_outlined, color: colors.accent),
                   ),
                   title: const Text('Elegir foto de galería'),
                   subtitle: const Text('Leer código desde una imagen guardada'),
@@ -105,7 +109,10 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: CircleAvatar(
                     backgroundColor: colors.background,
-                    child: Icon(Icons.keyboard_alt_outlined, color: colors.textPrimary),
+                    child: Icon(
+                      Icons.keyboard_alt_outlined,
+                      color: colors.textPrimary,
+                    ),
                   ),
                   title: const Text('Ingresar código manual'),
                   subtitle: const Text('Buscar o crear por SKU / código'),
@@ -314,9 +321,10 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     );
     final notesCtrl = TextEditingController(text: existing?.notes ?? '');
 
-    var selectedCategory = existing != null && _categories.contains(existing.category)
-        ? existing.category
-        : _categories.first;
+    var selectedCategory =
+        existing != null && _categories.contains(existing.category)
+            ? existing.category
+            : _categories.first;
     var selectedUnit = existing != null && _units.contains(existing.unit)
         ? existing.unit
         : _units.first;
@@ -558,7 +566,9 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     if (items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Agrega al menos un producto para exportar el inventario.'),
+          content: Text(
+            'Agrega al menos un producto para exportar el inventario.',
+          ),
         ),
       );
       return;
@@ -625,6 +635,11 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
       appBar: AppBar(
         title: const Text('AURA INVENTORY'),
         actions: [
+          IconButton(
+            tooltip: 'Conteo visual (AURA COUNT)',
+            onPressed: () => context.push('/count'),
+            icon: const Icon(Icons.format_list_numbered_rtl_rounded),
+          ),
           IconButton(
             tooltip: 'Exportar inventario (CSV / Excel)',
             onPressed: _exporting ? null : () => _exportCsv(items),
@@ -693,16 +708,17 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
             ),
           ),
 
-          // Botones principales de captura
+          // Botones principales de captura: Barras/QR + Conteo Visual + Manual
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
             child: Row(
               children: [
                 Expanded(
-                  flex: 2,
+                  flex: 4,
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       minimumSize: const Size.fromHeight(44),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                     onPressed: _scanning ? null : _scanCodeFlow,
                     icon: _scanning
@@ -714,22 +730,44 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                               color: colors.onAccent,
                             ),
                           )
-                        : const Icon(Icons.qr_code_scanner_rounded, size: 19),
+                        : const Icon(Icons.qr_code_scanner_rounded, size: 18),
                     label: Text(
-                      _scanning ? 'Leyendo código...' : 'Escanear código',
+                      _scanning ? 'Leyendo...' : 'Escanear',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
+                  flex: 3,
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
                       minimumSize: const Size.fromHeight(44),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: () => context.push('/count'),
+                    icon: const Icon(
+                      Icons.format_list_numbered_rtl_rounded,
+                      size: 18,
+                    ),
+                    label: const Text(
+                      'Contar',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 3,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(44),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                     onPressed: () => _openItemEditor(),
-                    icon: const Icon(Icons.add_rounded, size: 19),
+                    icon: const Icon(Icons.add_rounded, size: 18),
                     label: const Text(
                       'Nuevo',
                       maxLines: 1,
@@ -820,7 +858,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                           const SizedBox(height: 6),
                           Text(
                             items.isEmpty
-                                ? 'Escanea un código de barras o QR para registrar tu primer producto, controlar stock y exportar a Excel.'
+                                ? 'Escanea un código de barras/QR o usa Contar (AURA COUNT) para registrar tu primer producto, controlar stock y exportar a Excel.'
                                 : 'Prueba limpiar la búsqueda o cambiar la categoría.',
                             textAlign: TextAlign.center,
                             style: textTheme.labelMedium,
@@ -1031,7 +1069,10 @@ class _InvKpi extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(fontSize: 10.5),
+          style: Theme.of(context)
+              .textTheme
+              .labelMedium
+              ?.copyWith(fontSize: 10.5),
         ),
         const SizedBox(height: 3),
         Text(

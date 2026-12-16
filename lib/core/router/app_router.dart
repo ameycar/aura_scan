@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../features/assistant/assistant_screen.dart';
 import '../../features/business/business_hub_screen.dart';
 import '../../features/compare/compare_screen.dart';
+import '../../features/count/count_screen.dart';
 import '../../features/documents/document_viewer_screen.dart';
 import '../../features/documents/documents_screen.dart';
 import '../../features/documents/models/aura_document.dart';
@@ -133,6 +134,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/inventory',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const InventoryScreen(),
+      ),
+      GoRoute(
+        path: '/count',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const CountScreen(),
       ),
     ],
   );

@@ -352,6 +352,13 @@ class _BusinessHubScreenState extends ConsumerState<BusinessHubScreen> {
                 onTap: () => context.push('/inventory'),
               ),
               _BusinessToolCard(
+                icon: Icons.format_list_numbered_rtl_rounded,
+                title: 'AURA COUNT',
+                subtitle: 'Conteo visual asistido',
+                badge: 'Foto / IA',
+                onTap: () => context.push('/count'),
+              ),
+              _BusinessToolCard(
                 icon: Icons.translate_rounded,
                 title: 'AURA TRANSLATE',
                 subtitle: 'Documentos e idiomas',
@@ -365,6 +372,13 @@ class _BusinessHubScreenState extends ConsumerState<BusinessHubScreen> {
                 badge: urgentAlerts > 0 ? '$urgentAlerts urgentes' : 'Al día',
                 badgeColor: urgentAlerts > 0 ? colors.danger : colors.success,
                 onTap: () => context.push('/radar'),
+              ),
+              _BusinessToolCard(
+                icon: Icons.mic_none_rounded,
+                title: 'AURA VOICE',
+                subtitle: 'Dictado y asistente',
+                badge: 'Local',
+                onTap: () => context.push('/assistant'),
               ),
               _BusinessToolCard(
                 icon: Icons.picture_as_pdf_outlined,
