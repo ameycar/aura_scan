@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
@@ -48,8 +49,6 @@ Uint8List _prepareImageForVisionIsolate(_PrepareVisionTask task) {
     }
   }
 
-  // En modo "Por muestra IA", dibujamos una mira magenta de alto contraste sobre
-  // la copia que se envía a la IA para identificar sin ambigüedad el objeto tocado.
   if (task.sampleX != null && task.sampleY != null) {
     final w = work.width;
     final h = work.height;
@@ -86,7 +85,7 @@ Uint8List _prepareImageForVisionIsolate(_PrepareVisionTask task) {
     }
   }
 
-  return Uint8List.fromList(img.encodeJpg(work, quality: 88));
+  return Uint8List.fromList(img.encodeJpg(work, quality: 82));
 }
 
 String _buildThumbnailBase64Isolate(Uint8List bytes) {
@@ -129,7 +128,7 @@ class GeminiVisionCounter {
   static Future<VisionCountResult> countObjects({
     required Uint8List bytes,
     required String apiKey,
-    String model = 'gemini-3.8-flash',
+    String model = 'gemini-2.5-flash',
     String targetDescription = '',
     double? sampleX,
     double? sampleY,
@@ -140,18 +139,27 @@ class GeminiVisionCounter {
         'Configura tu Gemini API Key en Ajustes para usar Visión IA.',
       );
     }
+    if (!cleanKey.startsWith('AIza')) {
+      throw Exception(
+        'Formato de clave inválido. En Google AI Studio copia la API Key estándar que empieza por "AIzaSy...".',
+      );
+    }
+
     final preferredModel =
-        model.trim().isEmpty ? 'gemini-3.8-flash' : model.trim();
+        model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
     final isSampleMode = sampleX != null && sampleY != null;
 
     final preparedBytes = await compute(
       _prepareImageForVisionIsolate,
       _PrepareVisionTask(
         bytes: bytes,
-        maxSide: 1280,
+        maxSide: 1024,
         sampleX: sampleX,
         sampleY: sampleY,
       ),
+    ).timeout(
+      const Duration(seconds: 12),
+      onTimeout: () => bytes,
     );
 
     final prompt = _buildPrompt(
@@ -204,35 +212,50 @@ class GeminiVisionCounter {
     };
 
     final candidateModels = <String>{
-      'gemini-3.8-flash',
       preferredModel,
       'gemini-2.5-flash',
+      'gemini-3.8-flash',
       'gemini-2.5-pro',
     }.toList();
 
     http.Response? response;
     var activeModel = preferredModel;
+    final encodedBody = jsonEncode(payload);
 
     for (final candidate in candidateModels) {
       activeModel = candidate;
       final uri = Uri.parse(
         'https://generativelanguage.googleapis.com/v1beta/models/$candidate:generateContent?key=${Uri.encodeQueryComponent(cleanKey)}',
       );
-      final resp = await http
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode(payload),
-          )
-          .timeout(const Duration(seconds: 45));
+      try {
+        final resp = await http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: encodedBody,
+            )
+            .timeout(const Duration(seconds: 22));
 
-      response = resp;
-      if (resp.statusCode != 404) {
-        break;
+        response = resp;
+        if (resp.statusCode != 404) {
+          break;
+        }
+      } on TimeoutException {
+        if (candidate == candidateModels.last) {
+          throw Exception(
+            'Tiempo de espera agotado al conectar con Gemini Vision. Verifica tu internet e intenta nuevamente.',
+          );
+        }
       }
     }
 
-    final finalResp = response!;
+    if (response == null) {
+      throw Exception(
+        'No se recibió respuesta del servidor de Visión IA. Revisa tu conexión.',
+      );
+    }
+
+    final finalResp = response;
 
     if (finalResp.statusCode == 400 ||
         finalResp.statusCode == 401 ||
@@ -307,7 +330,6 @@ class GeminiVisionCounter {
       }
     }
 
-    // Orden natural de lectura (de arriba a abajo, izquierda a derecha)
     normalized.sort((a, b) {
       final rowA = (a.$2 / 0.08).floor();
       final rowB = (b.$2 / 0.08).floor();

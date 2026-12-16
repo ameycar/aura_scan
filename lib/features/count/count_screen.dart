@@ -29,7 +29,12 @@ enum _CountInteractionMode {
 }
 
 class CountScreen extends ConsumerStatefulWidget {
-  const CountScreen({super.key});
+  const CountScreen({
+    super.key,
+    this.initialRecoveredBytes,
+  });
+
+  final Uint8List? initialRecoveredBytes;
 
   @override
   ConsumerState<CountScreen> createState() => _CountScreenState();
@@ -62,7 +67,15 @@ class _CountScreenState extends ConsumerState<CountScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _recoverLostCameraImage();
+    final initial = widget.initialRecoveredBytes;
+    if (initial != null && initial.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _applyPickedBytes(initial, autoTriggerAi: true);
+      });
+    } else {
+      _recoverLostCameraImage();
+    }
   }
 
   @override
@@ -122,6 +135,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
       _confidence = '';
       _aiNotes = '';
       _lastEngineLabel = '';
+      _detecting = false;
     });
 
     if (autoTriggerAi) {
@@ -156,7 +170,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Obtén una clave gratuita en aistudio.google.com/apikey y pégala aquí para contar objetos reales ignorando fondos, sombras y reflejos.',
+                  'Obtén una clave gratuita en [aistudio.google.com/apikey](https://aistudio.google.com/apikey) y pégala aquí para contar objetos reales ignorando fondos, sombras y reflejos.',
                   style: TextStyle(fontSize: 12.5, height: 1.35),
                 ),
                 const SizedBox(height: 12),
@@ -238,9 +252,9 @@ class _CountScreenState extends ConsumerState<CountScreen>
     try {
       final picked = await _picker.pickImage(
         source: fromCamera ? ImageSource.camera : ImageSource.gallery,
-        imageQuality: 85,
-        maxWidth: 1600,
-        maxHeight: 1600,
+        imageQuality: 80,
+        maxWidth: 1280,
+        maxHeight: 1280,
       );
       if (picked == null) {
         if (fromCamera) {
@@ -311,7 +325,8 @@ class _CountScreenState extends ConsumerState<CountScreen>
             sampleNorm == null ? _targetController.text.trim() : '',
         sampleX: sampleNorm?.dx,
         sampleY: sampleNorm?.dy,
-      );
+      ).timeout(const Duration(seconds: 35));
+
       if (!mounted) return;
       _pushHistory();
       HapticFeedback.mediumImpact();
@@ -325,7 +340,11 @@ class _CountScreenState extends ConsumerState<CountScreen>
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$e')),
+        SnackBar(
+          content: Text(
+            e.toString().replaceFirst('Exception: ', ''),
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _detecting = false);
@@ -379,13 +398,11 @@ class _CountScreenState extends ConsumerState<CountScreen>
     final nx = (localPos.dx / boxSize.width).clamp(0.0, 1.0);
     final ny = (localPos.dy / boxSize.height).clamp(0.0, 1.0);
 
-    // En modo "Por muestra", el toque inicial apunta al objeto de referencia
     if (_mode == _CountInteractionMode.sample && _lastSampleNorm == null) {
       _runAiVisionCount(sampleNorm: Offset(nx, ny));
       return;
     }
 
-    // Revisar si el toque cayó sobre un pin existente para eliminarlo (-1)
     final zoom = math.max(1.0, _transformController.value.getMaxScaleOnAxis());
     final hitRadiusPx = 22.0 / zoom;
     int? hitIdx;
@@ -1022,7 +1039,6 @@ class _CountScreenState extends ConsumerState<CountScreen>
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
       children: [
-        // Estado del motor Visión IA
         Material(
           color: const Color(0xFF0F172A),
           borderRadius: BorderRadius.circular(14),
@@ -1100,7 +1116,6 @@ class _CountScreenState extends ConsumerState<CountScreen>
         ),
         const SizedBox(height: 18),
 
-        // Tarjeta de captura principal
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -1200,7 +1215,6 @@ class _CountScreenState extends ConsumerState<CountScreen>
         ),
         const SizedBox(height: 22),
 
-        // Historial de conteos guardados
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -1482,7 +1496,6 @@ class _CountScreenState extends ConsumerState<CountScreen>
           ? _buildLandingView(prefs, records, accent)
           : Column(
               children: [
-                // Cinta superior con contador gigante + confianza
                 Container(
                   padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
                   color: const Color(0xFF0B1220),
@@ -1596,7 +1609,6 @@ class _CountScreenState extends ConsumerState<CountScreen>
                   ),
                 ),
 
-                // Lienzo interactivo con zoom hasta 5x
                 Expanded(
                   child: Stack(
                     children: [
@@ -1678,7 +1690,6 @@ class _CountScreenState extends ConsumerState<CountScreen>
                   ),
                 ),
 
-                // Panel inferior de controles
                 Container(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
                   decoration: const BoxDecoration(
@@ -1690,7 +1701,6 @@ class _CountScreenState extends ConsumerState<CountScreen>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        // Selector de modo
                         Row(
                           children: [
                             _CountModePill(
@@ -1737,7 +1747,6 @@ class _CountScreenState extends ConsumerState<CountScreen>
                           ],
                         ),
 
-                        // Campo opcional "¿Qué deseas contar?" en modo IA Visión
                         if (_mode == _CountInteractionMode.aiVision) ...[
                           const SizedBox(height: 8),
                           Row(
@@ -1807,7 +1816,6 @@ class _CountScreenState extends ConsumerState<CountScreen>
                         ],
                         const SizedBox(height: 10),
 
-                        // Botones de acción final
                         Row(
                           children: [
                             Tooltip(

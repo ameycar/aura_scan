@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../features/assistant/assistant_screen.dart';
 import '../../features/business/business_hub_screen.dart';
 import '../../features/compare/compare_screen.dart';
@@ -22,6 +25,46 @@ import '../../shared/widgets/aura_scaffold_shell.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
 
+class _LostCameraRecoveryWrapper extends StatefulWidget {
+  const _LostCameraRecoveryWrapper({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_LostCameraRecoveryWrapper> createState() =>
+      _LostCameraRecoveryWrapperState();
+}
+
+class _LostCameraRecoveryWrapperState extends State<_LostCameraRecoveryWrapper> {
+  static bool _checkedOnBoot = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkGlobalLostData();
+  }
+
+  Future<void> _checkGlobalLostData() async {
+    if (kIsWeb || _checkedOnBoot) return;
+    _checkedOnBoot = true;
+    try {
+      final picker = ImagePicker();
+      final lost = await picker.retrieveLostData();
+      if (!mounted || lost.isEmpty || lost.file == null) return;
+      final bytes = await lost.file!.readAsBytes();
+      if (!mounted || bytes.isEmpty) return;
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        context.push('/count', extra: bytes);
+      });
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 final appRouterProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     navigatorKey: _rootNavigatorKey,
@@ -29,8 +72,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
-          return VaultLockGate(
-            child: AuraScaffoldShell(navigationShell: navigationShell),
+          return _LostCameraRecoveryWrapper(
+            child: VaultLockGate(
+              child: AuraScaffoldShell(navigationShell: navigationShell),
+            ),
           );
         },
         branches: [
@@ -138,7 +183,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/count',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const CountScreen(),
+        builder: (context, state) {
+          final recoveredBytes =
+              state.extra is Uint8List ? state.extra as Uint8List : null;
+          return CountScreen(initialRecoveredBytes: recoveredBytes);
+        },
       ),
     ],
   );
