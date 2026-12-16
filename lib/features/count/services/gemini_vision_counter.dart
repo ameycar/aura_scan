@@ -139,11 +139,6 @@ class GeminiVisionCounter {
         'Configura tu Gemini API Key en Ajustes para usar Visión IA.',
       );
     }
-    if (!cleanKey.startsWith('AIza')) {
-      throw Exception(
-        'Formato de clave inválido. En Google AI Studio copia la API Key estándar que empieza por "AIzaSy...".',
-      );
-    }
 
     final preferredModel =
         model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
