@@ -129,17 +129,19 @@ class GeminiVisionCounter {
   static Future<VisionCountResult> countObjects({
     required Uint8List bytes,
     required String apiKey,
-    String model = 'gemini-2.5-flash',
+    String model = 'gemini-3.8-flash',
     String targetDescription = '',
     double? sampleX,
     double? sampleY,
   }) async {
     final cleanKey = apiKey.trim();
     if (cleanKey.isEmpty) {
-      throw Exception('Configura tu Gemini API Key en Ajustes para usar Visión IA.');
+      throw Exception(
+        'Configura tu Gemini API Key en Ajustes para usar Visión IA.',
+      );
     }
     final preferredModel =
-        model.trim().isEmpty ? 'gemini-2.5-flash' : model.trim();
+        model.trim().isEmpty ? 'gemini-3.8-flash' : model.trim();
     final isSampleMode = sampleX != null && sampleY != null;
 
     final preparedBytes = await compute(
@@ -202,10 +204,10 @@ class GeminiVisionCounter {
     };
 
     final candidateModels = <String>{
+      'gemini-3.8-flash',
       preferredModel,
       'gemini-2.5-flash',
       'gemini-2.5-pro',
-      'gemini-2.0-flash',
     }.toList();
 
     http.Response? response;
@@ -263,7 +265,8 @@ class GeminiVisionCounter {
       throw Exception('Respuesta vacía del motor de Visión IA.');
     }
 
-    var rawText = ((parts.first as Map<String, dynamic>)['text'] as String?) ?? '';
+    var rawText =
+        ((parts.first as Map<String, dynamic>)['text'] as String?) ?? '';
     rawText = rawText.trim();
     if (rawText.startsWith('```')) {
       rawText = rawText
