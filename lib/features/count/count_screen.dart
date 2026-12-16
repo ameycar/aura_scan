@@ -35,7 +35,8 @@ class CountScreen extends ConsumerStatefulWidget {
   ConsumerState<CountScreen> createState() => _CountScreenState();
 }
 
-class _CountScreenState extends ConsumerState<CountScreen> {
+class _CountScreenState extends ConsumerState<CountScreen>
+    with WidgetsBindingObserver {
   final ImagePicker _picker = ImagePicker();
   final TransformationController _transformController =
       TransformationController();
@@ -55,13 +56,80 @@ class _CountScreenState extends ConsumerState<CountScreen> {
   bool _detecting = false;
   bool _exporting = false;
   bool _savingRecord = false;
+  bool _checkingLostData = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _recoverLostCameraImage();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _imageBytes == null) {
+      _recoverLostCameraImage();
+    }
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _decodedImage?.dispose();
     _transformController.dispose();
     _targetController.dispose();
     super.dispose();
+  }
+
+  Future<void> _recoverLostCameraImage() async {
+    if (kIsWeb || _checkingLostData) return;
+    _checkingLostData = true;
+    try {
+      final lost = await _picker.retrieveLostData();
+      if (!mounted || lost.isEmpty) return;
+      final file = lost.file;
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted || bytes.isEmpty) return;
+      await _applyPickedBytes(bytes, autoTriggerAi: true);
+    } catch (_) {
+    } finally {
+      _checkingLostData = false;
+    }
+  }
+
+  Future<void> _applyPickedBytes(
+    Uint8List bytes, {
+    required bool autoTriggerAi,
+  }) async {
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromList(bytes, completer.complete);
+    final img = await completer.future;
+    if (!mounted) {
+      img.dispose();
+      return;
+    }
+
+    _decodedImage?.dispose();
+    _transformController.value = Matrix4.identity();
+    setState(() {
+      _imageBytes = bytes;
+      _decodedImage = img;
+      _pins = const [];
+      _history.clear();
+      _lastSampleNorm = null;
+      _detectedLabel = '';
+      _confidence = '';
+      _aiNotes = '';
+      _lastEngineLabel = '';
+    });
+
+    if (autoTriggerAi) {
+      final prefs = ref.read(preferencesProvider);
+      if (_mode == _CountInteractionMode.aiVision && prefs.hasGeminiApiKey) {
+        await _runAiVisionCount();
+      }
+    }
   }
 
   void _pushHistory() {
@@ -170,40 +238,19 @@ class _CountScreenState extends ConsumerState<CountScreen> {
     try {
       final picked = await _picker.pickImage(
         source: fromCamera ? ImageSource.camera : ImageSource.gallery,
-        imageQuality: 92,
-        maxWidth: 2048,
-        maxHeight: 2048,
+        imageQuality: 85,
+        maxWidth: 1600,
+        maxHeight: 1600,
       );
-      if (picked == null) return;
-      final bytes = await picked.readAsBytes();
-      if (!mounted) return;
-
-      final completer = Completer<ui.Image>();
-      ui.decodeImageFromList(bytes, completer.complete);
-      final img = await completer.future;
-      if (!mounted) {
-        img.dispose();
+      if (picked == null) {
+        if (fromCamera) {
+          await _recoverLostCameraImage();
+        }
         return;
       }
-
-      _decodedImage?.dispose();
-      _transformController.value = Matrix4.identity();
-      setState(() {
-        _imageBytes = bytes;
-        _decodedImage = img;
-        _pins = const [];
-        _history.clear();
-        _lastSampleNorm = null;
-        _detectedLabel = '';
-        _confidence = '';
-        _aiNotes = '';
-        _lastEngineLabel = '';
-      });
-
-      final prefs = ref.read(preferencesProvider);
-      if (_mode == _CountInteractionMode.aiVision && prefs.hasGeminiApiKey) {
-        await _runAiVisionCount();
-      }
+      final bytes = await picked.readAsBytes();
+      if (!mounted || bytes.isEmpty) return;
+      await _applyPickedBytes(bytes, autoTriggerAi: true);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
