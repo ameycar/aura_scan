@@ -111,7 +111,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 12),
               Text(
                 '• Escaneo, recorte, OCR, AURA PRIVACY, AURA RADAR, EXTRACT y COMPARE siguen ejecutándose 100 % locales.\n'
-                '• El modo Online solo se usará cuando tú pulses explícitamente una herramienta avanzada en la nube (como traducción avanzada o conteo visual).\n'
+                '• El modo Online solo se usará cuando tú pulses explícitamente una herramienta avanzada en la nube (como traducción avanzada o conteo visual IA).\n'
                 '• Puedes desactivarlo en cualquier momento con un toque.',
                 style: textTheme.bodyMedium?.copyWith(
                   color: colors.textSecondary,
@@ -142,6 +142,124 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         content: Text('Modo IA Online (Opcional) habilitado bajo demanda.'),
       ),
     );
+  }
+
+  Future<void> _configureGeminiVisionKey() async {
+    final prefs = ref.read(preferencesProvider);
+    final keyCtrl = TextEditingController(text: prefs.geminiApiKey);
+    var selectedModel = prefs.geminiVisionModel;
+    var obscure = true;
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setModalState) => AlertDialog(
+          title: const Text('Motor Visión IA (AURA COUNT)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Conecta tu clave de Google AI Studio (gratis en aistudio.google.com/apikey) para contar piezas, frascos, cajas o maderas con precisión profesional ignorando el fondo.',
+                  style: TextStyle(fontSize: 12.5, height: 1.35),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: keyCtrl,
+                  obscureText: obscure,
+                  decoration: InputDecoration(
+                    labelText: 'Gemini API Key',
+                    hintText: 'AIzaSy...',
+                    suffixIcon: IconButton(
+                      onPressed: () =>
+                          setModalState(() => obscure = !obscure),
+                      icon: Icon(
+                        obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 19,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Modelo de visión:',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('gemini-2.5-flash (Rápido)'),
+                      selected: selectedModel == 'gemini-2.5-flash',
+                      onSelected: (_) => setModalState(
+                        () => selectedModel = 'gemini-2.5-flash',
+                      ),
+                    ),
+                    ChoiceChip(
+                      label: const Text('gemini-2.5-pro (Ultra preciso)'),
+                      selected: selectedModel == 'gemini-2.5-pro',
+                      onSelected: (_) => setModalState(
+                        () => selectedModel = 'gemini-2.5-pro',
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            if (prefs.hasGeminiApiKey)
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, 'CLEAR'),
+                child: Text(
+                  'Quitar',
+                  style: TextStyle(color: context.auraColors.danger),
+                ),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, 'SAVE'),
+              child: const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (action == 'SAVE' && mounted) {
+      await ref.read(preferencesProvider.notifier).setGeminiVisionConfig(
+            apiKey: keyCtrl.text,
+            model: selectedModel,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            keyCtrl.text.trim().isNotEmpty
+                ? 'Visión IA configurada ($selectedModel). Lista para AURA COUNT.'
+                : 'Clave de Visión IA vacía.',
+          ),
+        ),
+      );
+    } else if (action == 'CLEAR' && mounted) {
+      await ref.read(preferencesProvider.notifier).setGeminiVisionConfig(
+            apiKey: '',
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Clave de Visión IA eliminada.')),
+      );
+    }
+
+    keyCtrl.dispose();
   }
 
   Future<void> _editBusinessProfile() async {
@@ -626,6 +744,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   value: prefs.onlineAiEnabled,
                   onChanged: _toggleOnlineAi,
+                ),
+                const Divider(),
+                ListTile(
+                  leading: Icon(
+                    Icons.visibility_rounded,
+                    color: prefs.hasGeminiApiKey
+                        ? colors.success
+                        : colors.accent,
+                  ),
+                  title: const Text('Motor Visión IA (AURA COUNT)'),
+                  subtitle: Text(
+                    prefs.hasGeminiApiKey
+                        ? 'Conectado • ${prefs.geminiVisionModel}'
+                        : 'Configura tu clave Gemini (gratis) para conteo visual preciso',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _configureGeminiVisionKey,
                 ),
               ],
             ),

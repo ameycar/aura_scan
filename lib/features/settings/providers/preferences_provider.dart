@@ -14,6 +14,8 @@ class AppPreferences {
     this.businessModeEnabled = false,
     this.businessName = '',
     this.businessTaxId = '',
+    this.geminiApiKey = '',
+    this.geminiVisionModel = 'gemini-2.5-flash',
   });
 
   final String currency; // PEN, USD, EUR
@@ -26,8 +28,11 @@ class AppPreferences {
   final bool businessModeEnabled;
   final String businessName;
   final String businessTaxId;
+  final String geminiApiKey;
+  final String geminiVisionModel;
 
   bool get isVaultLockEnabled => vaultPin != null && vaultPin!.length == 4;
+  bool get hasGeminiApiKey => geminiApiKey.trim().isNotEmpty;
 
   String get currencySymbol => switch (currency) {
         'USD' => r'US$',
@@ -67,6 +72,8 @@ class AppPreferences {
     bool? businessModeEnabled,
     String? businessName,
     String? businessTaxId,
+    String? geminiApiKey,
+    String? geminiVisionModel,
   }) {
     return AppPreferences(
       currency: currency ?? this.currency,
@@ -79,6 +86,8 @@ class AppPreferences {
       businessModeEnabled: businessModeEnabled ?? this.businessModeEnabled,
       businessName: businessName ?? this.businessName,
       businessTaxId: businessTaxId ?? this.businessTaxId,
+      geminiApiKey: geminiApiKey ?? this.geminiApiKey,
+      geminiVisionModel: geminiVisionModel ?? this.geminiVisionModel,
     );
   }
 
@@ -94,10 +103,13 @@ class AppPreferences {
       'businessModeEnabled': businessModeEnabled,
       'businessName': businessName,
       'businessTaxId': businessTaxId,
+      'geminiApiKey': geminiApiKey,
+      'geminiVisionModel': geminiVisionModel,
     };
   }
 
   factory AppPreferences.fromJson(Map<String, dynamic> json) {
+    final model = (json['geminiVisionModel'] as String?)?.trim() ?? '';
     return AppPreferences(
       currency: json['currency'] as String? ?? 'PEN',
       cloudSyncEnabled: json['cloudSyncEnabled'] as bool? ?? false,
@@ -109,6 +121,8 @@ class AppPreferences {
       businessModeEnabled: json['businessModeEnabled'] as bool? ?? false,
       businessName: json['businessName'] as String? ?? '',
       businessTaxId: json['businessTaxId'] as String? ?? '',
+      geminiApiKey: json['geminiApiKey'] as String? ?? '',
+      geminiVisionModel: model.isNotEmpty ? model : 'gemini-2.5-flash',
     );
   }
 }
@@ -181,6 +195,23 @@ class PreferencesController extends Notifier<AppPreferences> {
       state.copyWith(
         businessName: name.trim(),
         businessTaxId: taxId.trim(),
+      ),
+    );
+  }
+
+  Future<void> setGeminiVisionConfig({
+    required String apiKey,
+    String? model,
+  }) async {
+    final cleanedKey = apiKey.trim();
+    final nextModel = (model != null && model.trim().isNotEmpty)
+        ? model.trim()
+        : state.geminiVisionModel;
+    await _save(
+      state.copyWith(
+        geminiApiKey: cleanedKey,
+        geminiVisionModel: nextModel,
+        onlineAiEnabled: cleanedKey.isNotEmpty ? true : state.onlineAiEnabled,
       ),
     );
   }

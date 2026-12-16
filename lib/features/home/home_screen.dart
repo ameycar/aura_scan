@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme/app_theme.dart';
+import '../count/providers/count_history_provider.dart';
 import '../documents/models/aura_document.dart';
 import '../documents/providers/documents_provider.dart';
 import '../finance/providers/finance_provider.dart';
+import '../inventory/providers/inventory_provider.dart';
 import '../radar/models/radar_alert.dart';
 import '../radar/providers/radar_provider.dart';
 import '../scanner/scan_review_screen.dart';
@@ -63,6 +65,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final documents = ref.watch(documentsProvider);
     final transactions = ref.watch(financeProvider);
     final radarAlerts = ref.watch(radarProvider);
+    final inventoryItems = ref.watch(inventoryProvider);
+    final countHistory = ref.watch(countHistoryProvider);
     final monthFinance =
         computeFinanceSummary(transactions, FinancePeriod.month);
     final recentDocs = documents.take(4).toList();
@@ -74,6 +78,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final upcomingAlerts =
         activeAlerts.where((a) => a.urgency == RadarUrgency.upcoming).length;
     final nextAlert = activeAlerts.isNotEmpty ? activeAlerts.first : null;
+    final lowStockCount = inventoryItems.where((i) => i.isLowStock).length;
 
     final statusLabel = prefs.onlineAiEnabled
         ? 'Híbrido'
@@ -414,6 +419,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   subtitle: 'Carpetas y OCR',
                   onTap: () => context.go('/documents'),
                 ),
+                _QuickModuleCard(
+                  icon: Icons.inventory_2_outlined,
+                  title: 'Inventario',
+                  subtitle: lowStockCount > 0
+                      ? '${inventoryItems.length} ítems • $lowStockCount bajo'
+                      : '${inventoryItems.length} ítems en almacén',
+                  badge: lowStockCount > 0 ? '$lowStockCount bajo' : null,
+                  badgeColor: colors.danger,
+                  onTap: () => context.push('/inventory'),
+                ),
+                _QuickModuleCard(
+                  icon: Icons.format_list_numbered_rtl_rounded,
+                  title: 'AURA COUNT',
+                  subtitle: countHistory.isNotEmpty
+                      ? '${countHistory.length} conteos guardados'
+                      : 'Conteo visual con IA',
+                  badge: prefs.hasGeminiApiKey ? 'IA' : null,
+                  badgeColor: colors.success,
+                  onTap: () => context.push('/count'),
+                ),
               ],
             ),
             const SizedBox(height: 14),
@@ -752,17 +777,22 @@ class _QuickModuleCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.badge,
+    this.badgeColor,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+  final String? badge;
+  final Color? badgeColor;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
+    final pillColor = badgeColor ?? colors.accent;
 
     return Material(
       color: colors.surface,
@@ -780,14 +810,38 @@ class _QuickModuleCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: colors.accent.withAlpha(24),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(icon, size: 19, color: colors.accent),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: colors.accent.withAlpha(24),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Icon(icon, size: 19, color: colors.accent),
+                  ),
+                  if (badge != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: pillColor.withAlpha(26),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        badge!,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: pillColor,
+                        ),
+                      ),
+                    ),
+                ],
               ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
