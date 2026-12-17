@@ -360,7 +360,7 @@ class GeminiVisionCounter {
       };
 
       final uri = Uri.parse(
-        '[https://generativelanguage.googleapis.com/v1beta/models/$candidate:generateContent](https://generativelanguage.googleapis.com/v1beta/models/$candidate:generateContent)',
+        'https://generativelanguage.googleapis.com/v1beta/models/$candidate:generateContent',
       );
 
       http.Response? candidateResp;

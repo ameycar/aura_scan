@@ -176,7 +176,7 @@ async function callGemini({
       generationConfig,
     };
 
-    const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model,
     )}:generateContent`;
 
@@ -423,12 +423,12 @@ export default async (req) => {
 
     try {
       const result = await callOpenAICompatible({
-        endpoint: '[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)',
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
         apiKey: openRouterKey,
         models: orModels,
         providerLabel: 'OpenRouter',
         extraHeaders: {
-          'HTTP-Referer': '[https://aura-scan.app](https://aura-scan.app)',
+          'HTTP-Referer': 'https://aura-scan.app',
           'X-Title': 'AURA COUNT',
         },
         prompt,
@@ -451,7 +451,7 @@ export default async (req) => {
 
     try {
       const result = await callOpenAICompatible({
-        endpoint: '[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)',
+        endpoint: 'https://api.openai.com/v1/chat/completions',
         apiKey: openAiKey,
         models: oaiModels,
         providerLabel: 'OpenAI',
