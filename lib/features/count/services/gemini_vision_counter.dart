@@ -148,7 +148,7 @@ class GeminiVisionCounter {
       _prepareImageForVisionIsolate,
       _PrepareVisionTask(
         bytes: bytes,
-        maxSide: 1024,
+        maxSide: 960,
         sampleX: sampleX,
         sampleY: sampleY,
       ),
@@ -222,24 +222,43 @@ class GeminiVisionCounter {
       final uri = Uri.parse(
         'https://generativelanguage.googleapis.com/v1beta/models/$candidate:generateContent?key=${Uri.encodeQueryComponent(cleanKey)}',
       );
-      try {
-        final resp = await http
-            .post(
-              uri,
-              headers: {'Content-Type': 'application/json'},
-              body: encodedBody,
-            )
-            .timeout(const Duration(seconds: 22));
 
-        response = resp;
-        if (resp.statusCode != 404) {
+      http.Response? candidateResp;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          final resp = await http
+              .post(
+                uri,
+                headers: {'Content-Type': 'application/json'},
+                body: encodedBody,
+              )
+              .timeout(const Duration(seconds: 35));
+
+          candidateResp = resp;
+          if (resp.statusCode == 503 || resp.statusCode == 429) {
+            if (attempt < 2) {
+              await Future<void>.delayed(Duration(milliseconds: 1400 * (attempt + 1)));
+              continue;
+            }
+          }
           break;
+        } on TimeoutException {
+          if (attempt < 2) {
+            await Future<void>.delayed(Duration(milliseconds: 1200 * (attempt + 1)));
+            continue;
+          }
+          if (candidate == candidateModels.last) {
+            throw Exception(
+              'Tiempo de espera agotado al conectar con Gemini Vision. Verifica tu internet e intenta nuevamente.',
+            );
+          }
         }
-      } on TimeoutException {
-        if (candidate == candidateModels.last) {
-          throw Exception(
-            'Tiempo de espera agotado al conectar con Gemini Vision. Verifica tu internet e intenta nuevamente.',
-          );
+      }
+
+      if (candidateResp != null) {
+        response = candidateResp;
+        if (candidateResp.statusCode != 404 && candidateResp.statusCode != 503) {
+          break;
         }
       }
     }
