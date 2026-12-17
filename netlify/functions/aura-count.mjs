@@ -23,7 +23,7 @@ REGLAS ESTRICTAS:
 1. Identifica el objeto físico exacto bajo la mira magenta.
 2. Detecta TODAS las unidades físicas reales de ese MISMO tipo de objeto visibles en la imagen (incluyendo el marcado).
 3. Devuelve una caja delimitadora ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) por cada unidad individual.
-4. NUNCA marques reflejos en vidrio, sombras, botones de teclado/calculadora, paredes, mesas ni otros objetos distintos.
+4. NUNCA marques reflejos en vidrio, sombras, botones de teclado/calculadora/POS, paredes, mesas ni otros objetos distintos.
 5. Nunca dupliques una misma pieza. Si no hay más iguales, devuelve solo la marcada.
 6. Responde SOLO JSON válido con esta estructura exacta:
 {"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
@@ -38,7 +38,7 @@ REGLAS ESTRICTAS:
 1. Detecta TODAS las unidades físicas reales de "${clean}" visibles en la imagen.
 2. Devuelve una caja delimitadora ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) por cada unidad individual.
 3. Si hay piezas juntas o apiladas, separa cada unidad en su propia caja ajustada.
-4. IGNORA por completo fondos, teclas, reflejos, sombras, manos u objetos diferentes.
+4. IGNORA por completo fondos, teclas, calculadoras, POS, reflejos, sombras, manos u objetos diferentes.
 5. Si no ves ninguno, devuelve "detections": []. Nunca inventes unidades.
 6. Responde SOLO JSON válido con esta estructura exacta:
 {"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
@@ -50,19 +50,24 @@ Identifica el grupo principal de objetos físicos contables en primer plano (ej:
 REGLAS ESTRICTAS:
 1. Cuenta ÚNICAMENTE las unidades físicas reales de ese objeto principal en primer plano.
 2. Devuelve una caja delimitadora ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) por cada unidad individual.
-3. IGNORA completamente calculadoras, teclas, celulares, mesas, reflejos, sombras, paredes o ruido del fondo.
+3. IGNORA completamente calculadoras, lectores POS, teclas, celulares, mesas, reflejos, sombras, paredes o ruido del fondo.
 4. Sé estricto y exacto: nunca dupliques un objeto ni inventes piezas inexistentes.
 5. Responde SOLO JSON válido con esta estructura exacta:
 {"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
 }
 
-function stripJsonFence(text) {
+function extractJsonText(text) {
   let clean = (text || '').trim();
   if (clean.startsWith('```')) {
     clean = clean
       .replace(/^```(?:json)?\s*/i, '')
       .replace(/\s*```$/i, '')
       .trim();
+  }
+  const firstBrace = clean.indexOf('{');
+  const lastBrace = clean.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return clean.slice(firstBrace, lastBrace + 1);
   }
   return clean;
 }
@@ -130,6 +135,7 @@ async function callGemini({
   for (const model of models) {
     const generationConfig = {
       temperature: 0.1,
+      maxOutputTokens: 1500,
       responseMimeType: 'application/json',
       responseSchema: {
         type: 'OBJECT',
@@ -176,7 +182,7 @@ async function callGemini({
       generationConfig,
     };
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
       model,
     )}:generateContent`;
 
@@ -205,7 +211,6 @@ async function callGemini({
         } catch (_) {}
         errors.push(`gemini/${model}: ${detail}`);
         if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
-          // Clave inválida o bloqueada: saltar de inmediato al motor de respaldo
           break;
         }
         continue;
@@ -217,15 +222,19 @@ async function callGemini({
         errors.push(`gemini/${model}: respuesta vacía`);
         continue;
       }
-      const parsed = JSON.parse(stripJsonFence(rawText));
+      const parsed = JSON.parse(extractJsonText(rawText));
       return {
         ...normalizeDetections(parsed),
         engineUsed: `Gemini (${model})`,
       };
     } catch (err) {
-      const msg =
-        err?.name === 'AbortError' ? `timeout (${timeoutMs}ms)` : String(err);
+      const isTimeout = err?.name === 'AbortError';
+      const msg = isTimeout ? `timeout (${timeoutMs}ms)` : String(err);
       errors.push(`gemini/${model}: ${msg}`);
+      if (isTimeout) {
+        // Si el primer Gemini agotó 11s, saltar de inmediato al respaldo rápido
+        break;
+      }
     }
   }
 
@@ -248,6 +257,7 @@ async function callOpenAICompatible({
     const payload = {
       model,
       temperature: 0.1,
+      max_tokens: 1500,
       response_format: { type: 'json_object' },
       messages: [
         {
@@ -301,7 +311,7 @@ async function callOpenAICompatible({
         continue;
       }
 
-      const parsed = JSON.parse(stripJsonFence(rawText));
+      const parsed = JSON.parse(extractJsonText(rawText));
       return {
         ...normalizeDetections(parsed),
         engineUsed: `${providerLabel} (${model})`,
@@ -363,8 +373,8 @@ export default async (req) => {
   const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
   const openAiKey = (process.env.OPENAI_API_KEY || '').trim();
 
-  const primaryTimeoutMs = Number(process.env.PRIMARY_TIMEOUT_MS || 6200);
-  const fallbackTimeoutMs = Number(process.env.FALLBACK_TIMEOUT_MS || 6500);
+  const primaryTimeoutMs = Number(process.env.PRIMARY_TIMEOUT_MS || 11000);
+  const fallbackTimeoutMs = Number(process.env.FALLBACK_TIMEOUT_MS || 9000);
 
   if (!geminiKey && !openRouterKey && !openAiKey) {
     return jsonResponse(
@@ -379,7 +389,6 @@ export default async (req) => {
 
   const trace = [];
 
-  // 1. Motor Primario: Gemini Vision (rápido, sin thinking en Flash)
   if (geminiKey) {
     const envModels = (
       process.env.GEMINI_MODELS || 'gemini-3.8-flash,gemini-2.5-flash'
@@ -410,7 +419,6 @@ export default async (req) => {
     }
   }
 
-  // 2. Motor Respaldo Automático A: OpenRouter (GPT-4.1-mini / Qwen-VL)
   if (openRouterKey) {
     const orModels = (
       process.env.OPENROUTER_MODELS ||
@@ -423,12 +431,12 @@ export default async (req) => {
 
     try {
       const result = await callOpenAICompatible({
-        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+        endpoint: '[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)',
         apiKey: openRouterKey,
         models: orModels,
         providerLabel: 'OpenRouter',
         extraHeaders: {
-          'HTTP-Referer': 'https://aura-scan.app',
+          'HTTP-Referer': '[https://aurascanoficial.netlify.app](https://aurascanoficial.netlify.app)',
           'X-Title': 'AURA COUNT',
         },
         prompt,
@@ -441,7 +449,6 @@ export default async (req) => {
     }
   }
 
-  // 3. Motor Respaldo Automático B: OpenAI Directo (si se configuró OPENAI_API_KEY)
   if (openAiKey) {
     const oaiModels = (process.env.OPENAI_MODELS || 'gpt-4.1-mini')
       .split(',')
@@ -451,7 +458,7 @@ export default async (req) => {
 
     try {
       const result = await callOpenAICompatible({
-        endpoint: 'https://api.openai.com/v1/chat/completions',
+        endpoint: '[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)',
         apiKey: openAiKey,
         models: oaiModels,
         providerLabel: 'OpenAI',
