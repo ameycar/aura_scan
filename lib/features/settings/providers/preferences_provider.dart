@@ -15,7 +15,9 @@ class AppPreferences {
     this.businessName = '',
     this.businessTaxId = '',
     this.geminiApiKey = '',
-    this.geminiVisionModel = 'gemini-2.5-flash',
+    this.geminiVisionModel = 'gemini-3.8-flash',
+    this.auraCloudUrl = '',
+    this.auraCloudToken = '',
   });
 
   final String currency; // PEN, USD, EUR
@@ -30,9 +32,13 @@ class AppPreferences {
   final String businessTaxId;
   final String geminiApiKey;
   final String geminiVisionModel;
+  final String auraCloudUrl;
+  final String auraCloudToken;
 
   bool get isVaultLockEnabled => vaultPin != null && vaultPin!.length == 4;
   bool get hasGeminiApiKey => geminiApiKey.trim().isNotEmpty;
+  bool get hasAuraCloudServer => auraCloudUrl.trim().isNotEmpty;
+  bool get hasAnyVisionBackend => hasAuraCloudServer || hasGeminiApiKey;
 
   String get currencySymbol => switch (currency) {
         'USD' => r'US$',
@@ -74,6 +80,8 @@ class AppPreferences {
     String? businessTaxId,
     String? geminiApiKey,
     String? geminiVisionModel,
+    String? auraCloudUrl,
+    String? auraCloudToken,
   }) {
     return AppPreferences(
       currency: currency ?? this.currency,
@@ -88,6 +96,8 @@ class AppPreferences {
       businessTaxId: businessTaxId ?? this.businessTaxId,
       geminiApiKey: geminiApiKey ?? this.geminiApiKey,
       geminiVisionModel: geminiVisionModel ?? this.geminiVisionModel,
+      auraCloudUrl: auraCloudUrl ?? this.auraCloudUrl,
+      auraCloudToken: auraCloudToken ?? this.auraCloudToken,
     );
   }
 
@@ -105,6 +115,8 @@ class AppPreferences {
       'businessTaxId': businessTaxId,
       'geminiApiKey': geminiApiKey,
       'geminiVisionModel': geminiVisionModel,
+      'auraCloudUrl': auraCloudUrl,
+      'auraCloudToken': auraCloudToken,
     };
   }
 
@@ -122,7 +134,9 @@ class AppPreferences {
       businessName: json['businessName'] as String? ?? '',
       businessTaxId: json['businessTaxId'] as String? ?? '',
       geminiApiKey: json['geminiApiKey'] as String? ?? '',
-      geminiVisionModel: model.isNotEmpty ? model : 'gemini-2.5-flash',
+      geminiVisionModel: model.isNotEmpty ? model : 'gemini-3.8-flash',
+      auraCloudUrl: json['auraCloudUrl'] as String? ?? '',
+      auraCloudToken: json['auraCloudToken'] as String? ?? '',
     );
   }
 }
@@ -212,6 +226,22 @@ class PreferencesController extends Notifier<AppPreferences> {
         geminiApiKey: cleanedKey,
         geminiVisionModel: nextModel,
         onlineAiEnabled: cleanedKey.isNotEmpty ? true : state.onlineAiEnabled,
+      ),
+    );
+  }
+
+  Future<void> setAuraCloudConfig({
+    required String url,
+    required String token,
+  }) async {
+    final cleanedUrl = url.trim();
+    final cleanedToken = token.trim();
+    await _save(
+      state.copyWith(
+        auraCloudUrl: cleanedUrl,
+        auraCloudToken: cleanedToken,
+        onlineAiEnabled:
+            cleanedUrl.isNotEmpty ? true : state.onlineAiEnabled,
       ),
     );
   }

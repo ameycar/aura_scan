@@ -1,0 +1,477 @@
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Aura-App-Token',
+  'Content-Type': 'application/json; charset=utf-8',
+};
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: CORS_HEADERS,
+  });
+}
+
+function buildPrompt({ targetDescription, sampleX, sampleY }) {
+  if (typeof sampleX === 'number' && typeof sampleY === 'number') {
+    const sy = Math.min(1000, Math.max(0, Math.round(sampleY * 1000)));
+    const sx = Math.min(1000, Math.max(0, Math.round(sampleX * 1000)));
+    return `Eres un sistema industrial de auditoría de inventario y detección de objetos.
+En la imagen hay una mira circular magenta sobre UN objeto de referencia en [y=${sy}, x=${sx}] (escala 0..1000).
+
+REGLAS ESTRICTAS:
+1. Identifica el objeto físico exacto bajo la mira magenta.
+2. Detecta TODAS las unidades físicas reales de ese MISMO tipo de objeto visibles en la imagen (incluyendo el marcado).
+3. Devuelve una caja delimitadora ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) por cada unidad individual.
+4. NUNCA marques reflejos en vidrio, sombras, botones de teclado/calculadora, paredes, mesas ni otros objetos distintos.
+5. Nunca dupliques una misma pieza. Si no hay más iguales, devuelve solo la marcada.
+6. Responde SOLO JSON válido con esta estructura exacta:
+{"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
+  }
+
+  if (targetDescription && targetDescription.trim().length > 0) {
+    const clean = targetDescription.trim();
+    return `Eres un sistema industrial de auditoría de inventario y detección de objetos.
+El usuario quiere contar exclusivamente: "${clean}".
+
+REGLAS ESTRICTAS:
+1. Detecta TODAS las unidades físicas reales de "${clean}" visibles en la imagen.
+2. Devuelve una caja delimitadora ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) por cada unidad individual.
+3. Si hay piezas juntas o apiladas, separa cada unidad en su propia caja ajustada.
+4. IGNORA por completo fondos, teclas, reflejos, sombras, manos u objetos diferentes.
+5. Si no ves ninguno, devuelve "detections": []. Nunca inventes unidades.
+6. Responde SOLO JSON válido con esta estructura exacta:
+{"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
+  }
+
+  return `Eres un sistema industrial de auditoría de inventario y detección de objetos.
+Identifica el grupo principal de objetos físicos contables en primer plano (ej: caramelos, cubos, frascos, cajas, tablas, tubos, lapiceros, paquetes).
+
+REGLAS ESTRICTAS:
+1. Cuenta ÚNICAMENTE las unidades físicas reales de ese objeto principal en primer plano.
+2. Devuelve una caja delimitadora ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) por cada unidad individual.
+3. IGNORA completamente calculadoras, teclas, celulares, mesas, reflejos, sombras, paredes o ruido del fondo.
+4. Sé estricto y exacto: nunca dupliques un objeto ni inventes piezas inexistentes.
+5. Responde SOLO JSON válido con esta estructura exacta:
+{"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
+}
+
+function stripJsonFence(text) {
+  let clean = (text || '').trim();
+  if (clean.startsWith('```')) {
+    clean = clean
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+  }
+  return clean;
+}
+
+function normalizeDetections(parsed) {
+  const rawDetections = Array.isArray(parsed?.detections)
+    ? parsed.detections
+    : [];
+  const rawPoints = Array.isArray(parsed?.points) ? parsed.points : [];
+  const detections = [];
+
+  for (const item of rawDetections) {
+    const box = item?.box_2d;
+    if (!Array.isArray(box) || box.length !== 4) continue;
+    const vals = box.map((v) => Number(v));
+    if (vals.some((v) => Number.isNaN(v))) continue;
+    const ymin = Math.min(vals[0], vals[2]);
+    const ymax = Math.max(vals[0], vals[2]);
+    const xmin = Math.min(vals[1], vals[3]);
+    const xmax = Math.max(vals[1], vals[3]);
+    detections.push({ box_2d: [ymin, xmin, ymax, xmax] });
+  }
+
+  if (detections.length === 0 && rawPoints.length > 0) {
+    for (const pt of rawPoints) {
+      const y = Number(pt?.y);
+      const x = Number(pt?.x);
+      if (Number.isNaN(y) || Number.isNaN(x)) continue;
+      const delta = x <= 1 && y <= 1 ? 0.025 : 25;
+      detections.push({
+        box_2d: [y - delta, x - delta, y + delta, x + delta],
+      });
+    }
+  }
+
+  return {
+    detectedLabel: String(parsed?.detectedLabel || '').trim(),
+    confidence: ['alta', 'media', 'baja'].includes(parsed?.confidence)
+      ? parsed.confidence
+      : 'media',
+    notes: String(parsed?.notes || '').trim(),
+    detections,
+  };
+}
+
+async function fetchWithTimeout(url, options, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGemini({
+  apiKey,
+  models,
+  prompt,
+  imageBase64,
+  timeoutMs,
+}) {
+  const errors = [];
+
+  for (const model of models) {
+    const generationConfig = {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          detectedLabel: { type: 'STRING' },
+          confidence: { type: 'STRING', enum: ['alta', 'media', 'baja'] },
+          notes: { type: 'STRING' },
+          detections: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                box_2d: {
+                  type: 'ARRAY',
+                  items: { type: 'INTEGER' },
+                },
+              },
+              required: ['box_2d'],
+            },
+          },
+        },
+        required: ['detectedLabel', 'confidence', 'detections'],
+      },
+    };
+
+    if (model.startsWith('gemini-2.5-flash')) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+
+    const payload = {
+      contents: [
+        {
+          parts: [
+            { text: prompt },
+            {
+              inline_data: {
+                mime_type: 'image/jpeg',
+                data: imageBase64,
+              },
+            },
+          ],
+        },
+      ],
+      generationConfig,
+    };
+
+    const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
+      model,
+    )}:generateContent`;
+
+    try {
+      const resp = await fetchWithTimeout(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify(payload),
+        },
+        timeoutMs,
+      );
+
+      if (!resp.ok) {
+        const errText = await resp.text();
+        let detail = `HTTP ${resp.status}`;
+        try {
+          const parsedErr = JSON.parse(errText);
+          if (parsedErr?.error?.message) {
+            detail = `HTTP ${resp.status}: ${parsedErr.error.message}`;
+          }
+        } catch (_) {}
+        errors.push(`gemini/${model}: ${detail}`);
+        if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+          // Clave inválida o bloqueada: saltar de inmediato al motor de respaldo
+          break;
+        }
+        continue;
+      }
+
+      const data = await resp.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) {
+        errors.push(`gemini/${model}: respuesta vacía`);
+        continue;
+      }
+      const parsed = JSON.parse(stripJsonFence(rawText));
+      return {
+        ...normalizeDetections(parsed),
+        engineUsed: `Gemini (${model})`,
+      };
+    } catch (err) {
+      const msg =
+        err?.name === 'AbortError' ? `timeout (${timeoutMs}ms)` : String(err);
+      errors.push(`gemini/${model}: ${msg}`);
+    }
+  }
+
+  throw new Error(errors.join(' | '));
+}
+
+async function callOpenAICompatible({
+  endpoint,
+  apiKey,
+  models,
+  providerLabel,
+  extraHeaders = {},
+  prompt,
+  imageBase64,
+  timeoutMs,
+}) {
+  const errors = [];
+
+  for (const model of models) {
+    const payload = {
+      model,
+      temperature: 0.1,
+      response_format: { type: 'json_object' },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            {
+              type: 'image_url',
+              image_url: {
+                url: `data:image/jpeg;base64,${imageBase64}`,
+                detail: 'high',
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    try {
+      const resp = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+            ...extraHeaders,
+          },
+          body: JSON.stringify(payload),
+        },
+        timeoutMs,
+      );
+
+      if (!resp.ok) {
+        const errText = await resp.text();
+        let detail = `HTTP ${resp.status}`;
+        try {
+          const parsedErr = JSON.parse(errText);
+          if (parsedErr?.error?.message) {
+            detail = `HTTP ${resp.status}: ${parsedErr.error.message}`;
+          }
+        } catch (_) {}
+        errors.push(`${providerLabel}/${model}: ${detail}`);
+        continue;
+      }
+
+      const data = await resp.json();
+      const rawText = data?.choices?.[0]?.message?.content;
+      if (!rawText) {
+        errors.push(`${providerLabel}/${model}: respuesta vacía`);
+        continue;
+      }
+
+      const parsed = JSON.parse(stripJsonFence(rawText));
+      return {
+        ...normalizeDetections(parsed),
+        engineUsed: `${providerLabel} (${model})`,
+      };
+    } catch (err) {
+      const msg =
+        err?.name === 'AbortError' ? `timeout (${timeoutMs}ms)` : String(err);
+      errors.push(`${providerLabel}/${model}: ${msg}`);
+    }
+  }
+
+  throw new Error(errors.join(' | '));
+}
+
+export default async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+  if (req.method !== 'POST') {
+    return jsonResponse({ ok: false, error: 'Método no permitido' }, 405);
+  }
+
+  const requiredToken = (process.env.AURA_APP_TOKEN || '').trim();
+  if (requiredToken) {
+    const incomingToken = (req.headers.get('x-aura-app-token') || '').trim();
+    if (incomingToken !== requiredToken) {
+      return jsonResponse(
+        { ok: false, error: 'Token de aplicación inválido.' },
+        401,
+      );
+    }
+  }
+
+  let body;
+  try {
+    body = await req.json();
+  } catch (_) {
+    return jsonResponse({ ok: false, error: 'JSON inválido.' }, 400);
+  }
+
+  const imageBase64 = String(body?.imageBase64 || '').trim();
+  if (!imageBase64 || imageBase64.length > 4_500_000) {
+    return jsonResponse(
+      { ok: false, error: 'Imagen vacía o excede el límite permitido.' },
+      400,
+    );
+  }
+
+  const targetDescription = String(body?.targetDescription || '').trim();
+  const sampleX =
+    typeof body?.sampleX === 'number' ? body.sampleX : undefined;
+  const sampleY =
+    typeof body?.sampleY === 'number' ? body.sampleY : undefined;
+  const preferredModel = String(body?.preferredModel || '').trim();
+
+  const prompt = buildPrompt({ targetDescription, sampleX, sampleY });
+
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
+  const openAiKey = (process.env.OPENAI_API_KEY || '').trim();
+
+  const primaryTimeoutMs = Number(process.env.PRIMARY_TIMEOUT_MS || 6200);
+  const fallbackTimeoutMs = Number(process.env.FALLBACK_TIMEOUT_MS || 6500);
+
+  if (!geminiKey && !openRouterKey && !openAiKey) {
+    return jsonResponse(
+      {
+        ok: false,
+        error:
+          'Servidor sin claves configuradas. Agrega GEMINI_API_KEY y/o OPENROUTER_API_KEY en Netlify.',
+      },
+      500,
+    );
+  }
+
+  const trace = [];
+
+  // 1. Motor Primario: Gemini Vision (rápido, sin thinking en Flash)
+  if (geminiKey) {
+    const envModels = (
+      process.env.GEMINI_MODELS || 'gemini-3.8-flash,gemini-2.5-flash'
+    )
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean);
+    const modelList = Array.from(
+      new Set([
+        ...(preferredModel && preferredModel.startsWith('gemini-')
+          ? [preferredModel]
+          : []),
+        ...envModels,
+      ]),
+    ).slice(0, 2);
+
+    try {
+      const result = await callGemini({
+        apiKey: geminiKey,
+        models: modelList,
+        prompt,
+        imageBase64,
+        timeoutMs: primaryTimeoutMs,
+      });
+      return jsonResponse({ ok: true, ...result }, 200);
+    } catch (err) {
+      trace.push(err.message);
+    }
+  }
+
+  // 2. Motor Respaldo Automático A: OpenRouter (GPT-4.1-mini / Qwen-VL)
+  if (openRouterKey) {
+    const orModels = (
+      process.env.OPENROUTER_MODELS ||
+      'openai/gpt-4.1-mini,qwen/qwen2.5-vl-72b-instruct'
+    )
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean)
+      .slice(0, 2);
+
+    try {
+      const result = await callOpenAICompatible({
+        endpoint: '[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)',
+        apiKey: openRouterKey,
+        models: orModels,
+        providerLabel: 'OpenRouter',
+        extraHeaders: {
+          'HTTP-Referer': '[https://aura-scan.app](https://aura-scan.app)',
+          'X-Title': 'AURA COUNT',
+        },
+        prompt,
+        imageBase64,
+        timeoutMs: fallbackTimeoutMs,
+      });
+      return jsonResponse({ ok: true, ...result }, 200);
+    } catch (err) {
+      trace.push(err.message);
+    }
+  }
+
+  // 3. Motor Respaldo Automático B: OpenAI Directo (si se configuró OPENAI_API_KEY)
+  if (openAiKey) {
+    const oaiModels = (process.env.OPENAI_MODELS || 'gpt-4.1-mini')
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean)
+      .slice(0, 1);
+
+    try {
+      const result = await callOpenAICompatible({
+        endpoint: '[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)',
+        apiKey: openAiKey,
+        models: oaiModels,
+        providerLabel: 'OpenAI',
+        prompt,
+        imageBase64,
+        timeoutMs: fallbackTimeoutMs,
+      });
+      return jsonResponse({ ok: true, ...result }, 200);
+    } catch (err) {
+      trace.push(err.message);
+    }
+  }
+
+  return jsonResponse(
+    {
+      ok: false,
+      error: `Todos los motores fallaron temporalmente. Detalle: ${trace.join(
+        ' || ',
+      )}`,
+    },
+    502,
+  );
+};

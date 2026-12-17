@@ -22,6 +22,11 @@ import 'providers/count_history_provider.dart';
 import 'services/gemini_vision_counter.dart';
 import 'services/object_counter_engine.dart';
 
+const String _envAuraCloudUrl =
+    String.fromEnvironment('AURA_COUNT_URL', defaultValue: '');
+const String _envAuraCloudToken =
+    String.fromEnvironment('AURA_APP_TOKEN', defaultValue: '');
+
 enum _CountInteractionMode {
   aiVision,
   sample,
@@ -50,6 +55,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
   Uint8List? _imageBytes;
   ui.Image? _decodedImage;
   List<CountPin> _pins = const [];
+  List<VisionBox> _boxes = const [];
   final List<List<CountPin>> _history = [];
 
   _CountInteractionMode _mode = _CountInteractionMode.aiVision;
@@ -58,10 +64,25 @@ class _CountScreenState extends ConsumerState<CountScreen>
   String _confidence = '';
   String _aiNotes = '';
   String _lastEngineLabel = '';
+  bool _showBoxes = true;
   bool _detecting = false;
   bool _exporting = false;
   bool _savingRecord = false;
   bool _checkingLostData = false;
+
+  String _effectiveCloudUrl(AppPreferences prefs) {
+    final fromPrefs = prefs.auraCloudUrl.trim();
+    return fromPrefs.isNotEmpty ? fromPrefs : _envAuraCloudUrl.trim();
+  }
+
+  String _effectiveCloudToken(AppPreferences prefs) {
+    final fromPrefs = prefs.auraCloudToken.trim();
+    return fromPrefs.isNotEmpty ? fromPrefs : _envAuraCloudToken.trim();
+  }
+
+  bool _hasVisionReady(AppPreferences prefs) {
+    return _effectiveCloudUrl(prefs).isNotEmpty || prefs.hasGeminiApiKey;
+  }
 
   @override
   void initState() {
@@ -129,6 +150,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
       _imageBytes = bytes;
       _decodedImage = img;
       _pins = const [];
+      _boxes = const [];
       _history.clear();
       _lastSampleNorm = null;
       _detectedLabel = '';
@@ -140,7 +162,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
 
     if (autoTriggerAi) {
       final prefs = ref.read(preferencesProvider);
-      if (_mode == _CountInteractionMode.aiVision && prefs.hasGeminiApiKey) {
+      if (_mode == _CountInteractionMode.aiVision && _hasVisionReady(prefs)) {
         await _runAiVisionCount();
       }
     }
@@ -155,36 +177,48 @@ class _CountScreenState extends ConsumerState<CountScreen>
 
   Future<bool> _openQuickApiKeyDialog() async {
     final prefs = ref.read(preferencesProvider);
+    final cloudUrlCtrl = TextEditingController(text: prefs.auraCloudUrl);
+    final cloudTokenCtrl = TextEditingController(text: prefs.auraCloudToken);
     final keyCtrl = TextEditingController(text: prefs.geminiApiKey);
     var selectedModel = prefs.geminiVisionModel;
-    var obscure = true;
+    var obscureKey = true;
+    var obscureToken = true;
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setModalState) => AlertDialog(
-          title: const Text('Conectar Visión IA (Gemini)'),
+          title: const Text('Motor Visión IA (AURA Cloud)'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Obtén una clave gratuita en [aistudio.google.com/apikey](https://aistudio.google.com/apikey) y pégala aquí para contar objetos reales ignorando fondos, sombras y reflejos.',
-                  style: TextStyle(fontSize: 12.5, height: 1.35),
+                  'Recomendado (Producción): conecta tu servidor Netlify Multi-Motor (Gemini + Respaldo automático) para estabilidad total sin claves en el teléfono.',
+                  style: TextStyle(fontSize: 12, height: 1.35),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 TextField(
-                  controller: keyCtrl,
-                  obscureText: obscure,
+                  controller: cloudUrlCtrl,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'URL AURA Cloud (Netlify)',
+                    hintText: 'https://tu-sitio.netlify.app/.netlify/functions/aura-count',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: cloudTokenCtrl,
+                  obscureText: obscureToken,
                   decoration: InputDecoration(
-                    labelText: 'Gemini API Key',
-                    hintText: 'AIzaSy...',
+                    labelText: 'App Token (opcional)',
+                    hintText: 'X-Aura-App-Token',
                     suffixIcon: IconButton(
                       onPressed: () =>
-                          setModalState(() => obscure = !obscure),
+                          setModalState(() => obscureToken = !obscureToken),
                       icon: Icon(
-                        obscure
+                        obscureToken
                             ? Icons.visibility_outlined
                             : Icons.visibility_off_outlined,
                         size: 19,
@@ -192,9 +226,33 @@ class _CountScreenState extends ConsumerState<CountScreen>
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const Divider(height: 22),
                 const Text(
-                  'Modelo:',
+                  'Respaldo directo Gemini (opcional):',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: keyCtrl,
+                  obscureText: obscureKey,
+                  decoration: InputDecoration(
+                    labelText: 'Gemini API Key (opcional)',
+                    hintText: 'aistudio.google.com/api-keys',
+                    suffixIcon: IconButton(
+                      onPressed: () =>
+                          setModalState(() => obscureKey = !obscureKey),
+                      icon: Icon(
+                        obscureKey
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 19,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Modelo preferido:',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),
@@ -203,14 +261,21 @@ class _CountScreenState extends ConsumerState<CountScreen>
                   runSpacing: 6,
                   children: [
                     ChoiceChip(
-                      label: const Text('2.5 Flash (Rápido)'),
+                      label: const Text('3.8 Flash'),
+                      selected: selectedModel == 'gemini-3.8-flash',
+                      onSelected: (_) => setModalState(
+                        () => selectedModel = 'gemini-3.8-flash',
+                      ),
+                    ),
+                    ChoiceChip(
+                      label: const Text('2.5 Flash'),
                       selected: selectedModel == 'gemini-2.5-flash',
                       onSelected: (_) => setModalState(
                         () => selectedModel = 'gemini-2.5-flash',
                       ),
                     ),
                     ChoiceChip(
-                      label: const Text('2.5 Pro (Máxima precisión)'),
+                      label: const Text('2.5 Pro'),
                       selected: selectedModel == 'gemini-2.5-pro',
                       onSelected: (_) => setModalState(
                         () => selectedModel = 'gemini-2.5-pro',
@@ -228,22 +293,30 @@ class _CountScreenState extends ConsumerState<CountScreen>
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Guardar clave'),
+              child: const Text('Guardar motor'),
             ),
           ],
         ),
       ),
     );
 
-    final trimmed = keyCtrl.text.trim();
+    final trimmedUrl = cloudUrlCtrl.text.trim();
+    final trimmedToken = cloudTokenCtrl.text.trim();
+    final trimmedKey = keyCtrl.text.trim();
+    cloudUrlCtrl.dispose();
+    cloudTokenCtrl.dispose();
     keyCtrl.dispose();
 
     if (saved == true && mounted) {
+      await ref.read(preferencesProvider.notifier).setAuraCloudConfig(
+            url: trimmedUrl,
+            token: trimmedToken,
+          );
       await ref.read(preferencesProvider.notifier).setGeminiVisionConfig(
-            apiKey: trimmed,
+            apiKey: trimmedKey,
             model: selectedModel,
           );
-      return trimmed.isNotEmpty;
+      return trimmedUrl.isNotEmpty || trimmedKey.isNotEmpty;
     }
     return false;
   }
@@ -278,13 +351,13 @@ class _CountScreenState extends ConsumerState<CountScreen>
     if (bytes == null || _detecting) return;
 
     var prefs = ref.read(preferencesProvider);
-    if (!prefs.hasGeminiApiKey) {
+    if (!_hasVisionReady(prefs)) {
       final choice = await showDialog<String>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text('Activa Visión IA para precisión real'),
           content: const Text(
-            'El conteo de alta precisión usa Gemini Vision (gratis con tu clave de Google AI Studio) para reconocer objetos reales e ignorar fondos y reflejos.\n\n'
+            'Conecta tu servidor AURA Cloud (Netlify Multi-Motor) o una clave directa de Gemini para reconocer objetos reales e ignorar fondos y reflejos.\n\n'
             '¿Cómo deseas continuar?',
           ),
           actions: [
@@ -294,8 +367,8 @@ class _CountScreenState extends ConsumerState<CountScreen>
             ),
             ElevatedButton.icon(
               onPressed: () => Navigator.pop(dialogContext, 'setup'),
-              icon: const Icon(Icons.vpn_key_outlined, size: 18),
-              label: const Text('Configurar clave IA'),
+              icon: const Icon(Icons.cloud_done_outlined, size: 18),
+              label: const Text('Configurar motor IA'),
             ),
           ],
         ),
@@ -325,13 +398,16 @@ class _CountScreenState extends ConsumerState<CountScreen>
             sampleNorm == null ? _targetController.text.trim() : '',
         sampleX: sampleNorm?.dx,
         sampleY: sampleNorm?.dy,
-      ).timeout(const Duration(seconds: 35));
+        cloudUrl: _effectiveCloudUrl(prefs),
+        cloudToken: _effectiveCloudToken(prefs),
+      ).timeout(const Duration(seconds: 32));
 
       if (!mounted) return;
       _pushHistory();
       HapticFeedback.mediumImpact();
       setState(() {
         _pins = result.pins;
+        _boxes = result.boxes;
         _detectedLabel = result.detectedLabel;
         _confidence = result.confidence;
         _aiNotes = result.notes;
@@ -380,6 +456,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
       HapticFeedback.lightImpact();
       setState(() {
         _pins = detected;
+        _boxes = const [];
         _detectedLabel = _targetController.text.trim().isNotEmpty
             ? _targetController.text.trim()
             : 'Conteo local';
@@ -440,11 +517,12 @@ class _CountScreenState extends ConsumerState<CountScreen>
   }
 
   void _clearPins() {
-    if (_pins.isEmpty && _lastSampleNorm == null) return;
+    if (_pins.isEmpty && _lastSampleNorm == null && _boxes.isEmpty) return;
     _pushHistory();
     HapticFeedback.mediumImpact();
     setState(() {
       _pins = const [];
+      _boxes = const [];
       _lastSampleNorm = null;
       _aiNotes = '';
     });
@@ -855,6 +933,29 @@ class _CountScreenState extends ConsumerState<CountScreen>
       Paint()..filterQuality = FilterQuality.high,
     );
 
+    if (_showBoxes && _boxes.isNotEmpty) {
+      for (final box in _boxes) {
+        final rect = Rect.fromLTRB(
+          box.xmin * drawW,
+          box.ymin * drawH,
+          box.xmax * drawW,
+          box.ymax * drawH,
+        );
+        final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
+        canvas.drawRRect(
+          rrect,
+          Paint()..color = const Color(0xFF00A8FF).withAlpha(24),
+        );
+        canvas.drawRRect(
+          rrect,
+          Paint()
+            ..color = const Color(0xFF00A8FF).withAlpha(180)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0,
+        );
+      }
+    }
+
     final radius = (math.min(drawW, drawH) * 0.022).clamp(13.0, 28.0);
     for (var i = 0; i < _pins.length; i++) {
       final pin = _pins[i];
@@ -1036,6 +1137,9 @@ class _CountScreenState extends ConsumerState<CountScreen>
     List<CountRecord> records,
     Color accent,
   ) {
+    final hasCloud = _effectiveCloudUrl(prefs).isNotEmpty;
+    final visionReady = _hasVisionReady(prefs);
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
       children: [
@@ -1050,7 +1154,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: prefs.hasGeminiApiKey
+                  color: visionReady
                       ? const Color(0xFF10B981).withAlpha(150)
                       : accent.withAlpha(150),
                 ),
@@ -1061,19 +1165,17 @@ class _CountScreenState extends ConsumerState<CountScreen>
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(
-                      color: (prefs.hasGeminiApiKey
-                              ? const Color(0xFF10B981)
-                              : accent)
+                      color: (visionReady ? const Color(0xFF10B981) : accent)
                           .withAlpha(32),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Icon(
-                      prefs.hasGeminiApiKey
-                          ? Icons.verified_rounded
-                          : Icons.auto_awesome_rounded,
-                      color: prefs.hasGeminiApiKey
-                          ? const Color(0xFF34D399)
-                          : accent,
+                      hasCloud
+                          ? Icons.cloud_done_rounded
+                          : (visionReady
+                              ? Icons.verified_rounded
+                              : Icons.auto_awesome_rounded),
+                      color: visionReady ? const Color(0xFF34D399) : accent,
                       size: 21,
                     ),
                   ),
@@ -1083,9 +1185,11 @@ class _CountScreenState extends ConsumerState<CountScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          prefs.hasGeminiApiKey
-                              ? 'Visión IA conectada (${prefs.geminiVisionModel})'
-                              : 'Conecta Visión IA (Gratis) para precisión 99%',
+                          hasCloud
+                              ? 'AURA Cloud Multi-Motor activo'
+                              : (visionReady
+                                  ? 'Visión IA conectada (${prefs.geminiVisionModel})'
+                                  : 'Conecta AURA Cloud o Visión IA'),
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 13.5,
@@ -1094,9 +1198,11 @@ class _CountScreenState extends ConsumerState<CountScreen>
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          prefs.hasGeminiApiKey
-                              ? 'Identifica objetos reales e ignora fondos y reflejos. Toca para cambiar.'
-                              : 'Pega tu clave de Google AI Studio y cuenta piezas reales en segundos.',
+                          hasCloud
+                              ? 'Respaldo automático anti-503 y filtro geométrico NMS activos.'
+                              : (visionReady
+                                  ? 'Modo directo activo. Toca para configurar servidor Netlify.'
+                                  : 'Configura tu servidor Netlify o clave Gemini para contar piezas reales.'),
                           style: const TextStyle(
                             color: Colors.white70,
                             fontSize: 11.5,
@@ -1390,6 +1496,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
     final accent =
         colors.isExecutiveGold ? colors.accent : const Color(0xFF00A8FF);
     final img = _decodedImage;
+    final visionReady = _hasVisionReady(prefs);
 
     final helperText = switch (_mode) {
       _CountInteractionMode.aiVision =>
@@ -1415,16 +1522,29 @@ class _CountScreenState extends ConsumerState<CountScreen>
         title: const Text('AURA COUNT'),
         actions: [
           IconButton(
-            tooltip: 'Configurar clave Visión IA',
+            tooltip: 'Configurar motor Visión IA',
             onPressed: _openQuickApiKeyDialog,
             icon: Icon(
-              Icons.vpn_key_outlined,
-              color: prefs.hasGeminiApiKey
+              _effectiveCloudUrl(prefs).isNotEmpty
+                  ? Icons.cloud_done_outlined
+                  : Icons.vpn_key_outlined,
+              color: visionReady
                   ? const Color(0xFF34D399)
                   : Colors.amberAccent,
             ),
           ),
           if (_imageBytes != null) ...[
+            if (_boxes.isNotEmpty)
+              IconButton(
+                tooltip: _showBoxes ? 'Ocultar cajas' : 'Mostrar cajas',
+                onPressed: () => setState(() => _showBoxes = !_showBoxes),
+                icon: Icon(
+                  _showBoxes
+                      ? Icons.select_all_rounded
+                      : Icons.crop_free_rounded,
+                  color: _showBoxes ? accent : Colors.white54,
+                ),
+              ),
             IconButton(
               tooltip: 'Deshacer',
               onPressed: _history.isEmpty ? null : _undo,
@@ -1432,7 +1552,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
             ),
             IconButton(
               tooltip: 'Limpiar pines',
-              onPressed: _pins.isEmpty ? null : _clearPins,
+              onPressed: _pins.isEmpty && _boxes.isEmpty ? null : _clearPins,
               icon: const Icon(Icons.cleaning_services_outlined),
             ),
             PopupMenuButton<String>(
@@ -1456,6 +1576,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
                     _decodedImage?.dispose();
                     _decodedImage = null;
                     _pins = const [];
+                    _boxes = const [];
                     _lastSampleNorm = null;
                   });
                 }
@@ -1645,6 +1766,8 @@ class _CountScreenState extends ConsumerState<CountScreen>
                                           CustomPaint(
                                             painter: _CountPinsPainter(
                                               pins: _pins,
+                                              boxes: _boxes,
+                                              showBoxes: _showBoxes,
                                               autoColor: accent,
                                               sampleNorm: _mode ==
                                                       _CountInteractionMode
@@ -1968,16 +2091,43 @@ class _CountPinsPainter extends CustomPainter {
   const _CountPinsPainter({
     required this.pins,
     required this.autoColor,
+    this.boxes = const [],
+    this.showBoxes = true,
     this.sampleNorm,
   });
 
   final List<CountPin> pins;
+  final List<VisionBox> boxes;
+  final bool showBoxes;
   final Color autoColor;
   final Offset? sampleNorm;
 
   @override
   void paint(Canvas canvas, Size size) {
     final radius = (math.min(size.width, size.height) * 0.032).clamp(10.0, 16.0);
+
+    if (showBoxes && boxes.isNotEmpty) {
+      for (final box in boxes) {
+        final rect = Rect.fromLTRB(
+          box.xmin * size.width,
+          box.ymin * size.height,
+          box.xmax * size.width,
+          box.ymax * size.height,
+        );
+        final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
+        canvas.drawRRect(
+          rrect,
+          Paint()..color = autoColor.withAlpha(24),
+        );
+        canvas.drawRRect(
+          rrect,
+          Paint()
+            ..color = autoColor.withAlpha(175)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4,
+        );
+      }
+    }
 
     if (sampleNorm != null) {
       final sc = Offset(
@@ -2035,6 +2185,8 @@ class _CountPinsPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CountPinsPainter oldDelegate) {
     return oldDelegate.pins != pins ||
+        oldDelegate.boxes != boxes ||
+        oldDelegate.showBoxes != showBoxes ||
         oldDelegate.autoColor != autoColor ||
         oldDelegate.sampleNorm != sampleNorm;
   }
