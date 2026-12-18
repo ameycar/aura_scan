@@ -13,46 +13,53 @@ function jsonResponse(body, status = 200) {
 }
 
 function buildPrompt({ targetDescription, sampleX, sampleY }) {
-  if (typeof sampleX === 'number' && typeof sampleY === 'number') {
+  const clean = (targetDescription || '').trim();
+  const hasSample = typeof sampleX === 'number' && typeof sampleY === 'number';
+
+  if (hasSample) {
     const sy = Math.min(1000, Math.max(0, Math.round(sampleY * 1000)));
     const sx = Math.min(1000, Math.max(0, Math.round(sampleX * 1000)));
+    const materialHint = clean
+      ? `El usuario indicó que este objeto es: "${clean}". Usa ese nombre en "detectedLabel" y busca SOLO unidades iguales a "${clean}".`
+      : 'Identifica el objeto físico exacto bajo la mira magenta.';
+
     return `Eres un sistema industrial de auditoría de inventario y detección de objetos.
-En la imagen hay una mira circular magenta sobre UN objeto de referencia en [y=${sy}, x=${sx}] (escala 0..1000).
+En la imagen hay una mira circular magenta delgada sobre UN objeto de referencia en [y=${sy}, x=${sx}] (escala 0..1000).
+${materialHint}
 
 REGLAS ESTRICTAS:
-1. Identifica el objeto físico exacto bajo la mira magenta.
-2. Detecta TODAS las unidades físicas reales de ese MISMO tipo de objeto visibles en la imagen (incluyendo el marcado).
-3. Devuelve una caja delimitadora ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) por cada unidad individual.
-4. NUNCA marques reflejos en vidrio, sombras, botones de teclado/calculadora/POS, paredes, mesas ni otros objetos distintos.
-5. Nunca dupliques una misma pieza. Si no hay más iguales, devuelve solo la marcada.
-6. Responde SOLO JSON válido con esta estructura exacta:
+1. Localiza TODAS las unidades físicas reales de ese MISMO objeto visibles en la imagen (incluyendo la marcada Y todas sus vecinas aunque estén pegadas, inclinadas, en mano o parcialmente tapadas).
+2. CRÍTICO: Si hay varias unidades iguales visibles (o si mencionas un número en "notes"), "detections" DEBE contener una caja box_2d separada para CADA UNA. Nunca devuelvas solo 1 caja si hay más de 1 unidad.
+3. Cada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) debe estar centrado con precisión exacta sobre la cara/boquilla/cuerpo visible real de esa pieza en la imagen completa, NUNCA en una fila artificial.
+4. IGNORA fondos, calculadoras, POS, teclas, manos, mesas, sombras, reflejos u otros objetos distintos.
+5. Nunca dupliques una misma pieza.
+6. Responde SOLO JSON válido:
 {"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
   }
 
-  if (targetDescription && targetDescription.trim().length > 0) {
-    const clean = targetDescription.trim();
+  if (clean.length > 0) {
     return `Eres un sistema industrial de auditoría de inventario y detección de objetos.
 El usuario quiere contar exclusivamente: "${clean}".
 
 REGLAS ESTRICTAS:
-1. Detecta TODAS las unidades físicas reales de "${clean}" visibles en la imagen.
-2. Devuelve una caja delimitadora ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) por cada unidad individual.
-3. Si hay piezas juntas o apiladas, separa cada unidad en su propia caja ajustada.
-4. IGNORA por completo fondos, teclas, calculadoras, POS, reflejos, sombras, manos u objetos diferentes.
+1. Detecta TODAS las unidades físicas reales de "${clean}" visibles en la imagen (incluyendo piezas pegadas, inclinadas o parcialmente tapadas).
+2. Devuelve una caja ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) centrada con precisión exacta sobre cada unidad real.
+3. CRÍTICO: La cantidad de elementos en "detections" debe coincidir exactamente con el número real de unidades que describas en "notes".
+4. IGNORA fondos, calculadoras, POS, teclas, reflejos, sombras, manos u objetos diferentes.
 5. Si no ves ninguno, devuelve "detections": []. Nunca inventes unidades.
-6. Responde SOLO JSON válido con esta estructura exacta:
+6. Responde SOLO JSON válido:
 {"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
   }
 
   return `Eres un sistema industrial de auditoría de inventario y detección de objetos.
-Identifica el grupo principal de objetos físicos contables en primer plano (ej: caramelos, cubos, frascos, cajas, tablas, tubos, lapiceros, paquetes).
+Identifica el grupo principal de objetos físicos contables en primer plano (ej: burbujeros, caramelos, cubos, frascos, cajas, tablas, tubos, lapiceros).
 
 REGLAS ESTRICTAS:
 1. Cuenta ÚNICAMENTE las unidades físicas reales de ese objeto principal en primer plano.
-2. Devuelve una caja delimitadora ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) por cada unidad individual.
-3. IGNORA completamente calculadoras, lectores POS, teclas, celulares, mesas, reflejos, sombras, paredes o ruido del fondo.
-4. Sé estricto y exacto: nunca dupliques un objeto ni inventes piezas inexistentes.
-5. Responde SOLO JSON válido con esta estructura exacta:
+2. Devuelve una caja ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) centrada exactamente sobre cada unidad individual.
+3. La cantidad en "detections" debe coincidir exactamente con las unidades que describas en "notes".
+4. IGNORA calculadoras, lectores POS, teclas, celulares, mesas, reflejos, sombras, paredes o ruido del fondo.
+5. Responde SOLO JSON válido:
 {"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
 }
 
@@ -123,13 +130,7 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
-async function callGemini({
-  apiKey,
-  models,
-  prompt,
-  imageBase64,
-  timeoutMs,
-}) {
+async function callGemini({ apiKey, models, prompt, imageBase64, timeoutMs }) {
   const errors = [];
 
   for (const model of models) {
@@ -182,7 +183,7 @@ async function callGemini({
       generationConfig,
     };
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
       model,
     )}:generateContent`;
 
@@ -231,10 +232,7 @@ async function callGemini({
       const isTimeout = err?.name === 'AbortError';
       const msg = isTimeout ? `timeout (${timeoutMs}ms)` : String(err);
       errors.push(`gemini/${model}: ${msg}`);
-      if (isTimeout) {
-        // Si el primer Gemini agotó 11s, saltar de inmediato al respaldo rápido
-        break;
-      }
+      if (isTimeout) break;
     }
   }
 
@@ -327,6 +325,7 @@ async function callOpenAICompatible({
 }
 
 export default async (req) => {
+  const startMs = Date.now();
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
@@ -361,10 +360,8 @@ export default async (req) => {
   }
 
   const targetDescription = String(body?.targetDescription || '').trim();
-  const sampleX =
-    typeof body?.sampleX === 'number' ? body.sampleX : undefined;
-  const sampleY =
-    typeof body?.sampleY === 'number' ? body.sampleY : undefined;
+  const sampleX = typeof body?.sampleX === 'number' ? body.sampleX : undefined;
+  const sampleY = typeof body?.sampleY === 'number' ? body.sampleY : undefined;
   const preferredModel = String(body?.preferredModel || '').trim();
 
   const prompt = buildPrompt({ targetDescription, sampleX, sampleY });
@@ -373,7 +370,7 @@ export default async (req) => {
   const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
   const openAiKey = (process.env.OPENAI_API_KEY || '').trim();
 
-  const primaryTimeoutMs = Number(process.env.PRIMARY_TIMEOUT_MS || 11000);
+  const primaryTimeoutMs = Number(process.env.PRIMARY_TIMEOUT_MS || 8500);
   const fallbackTimeoutMs = Number(process.env.FALLBACK_TIMEOUT_MS || 9000);
 
   if (!geminiKey && !openRouterKey && !openAiKey) {
@@ -413,7 +410,10 @@ export default async (req) => {
         imageBase64,
         timeoutMs: primaryTimeoutMs,
       });
-      return jsonResponse({ ok: true, ...result }, 200);
+      return jsonResponse(
+        { ok: true, elapsedMs: Date.now() - startMs, ...result },
+        200,
+      );
     } catch (err) {
       trace.push(err.message);
     }
@@ -431,19 +431,22 @@ export default async (req) => {
 
     try {
       const result = await callOpenAICompatible({
-        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+        endpoint: '[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)',
         apiKey: openRouterKey,
         models: orModels,
         providerLabel: 'OpenRouter',
         extraHeaders: {
-          'HTTP-Referer': 'https://aurascanoficial.netlify.app',
+          'HTTP-Referer': '[https://aurascanoficial.netlify.app](https://aurascanoficial.netlify.app)',
           'X-Title': 'AURA COUNT',
         },
         prompt,
         imageBase64,
         timeoutMs: fallbackTimeoutMs,
       });
-      return jsonResponse({ ok: true, ...result }, 200);
+      return jsonResponse(
+        { ok: true, elapsedMs: Date.now() - startMs, ...result },
+        200,
+      );
     } catch (err) {
       trace.push(err.message);
     }
@@ -458,7 +461,7 @@ export default async (req) => {
 
     try {
       const result = await callOpenAICompatible({
-        endpoint: 'https://api.openai.com/v1/chat/completions',
+        endpoint: '[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)',
         apiKey: openAiKey,
         models: oaiModels,
         providerLabel: 'OpenAI',
@@ -466,7 +469,10 @@ export default async (req) => {
         imageBase64,
         timeoutMs: fallbackTimeoutMs,
       });
-      return jsonResponse({ ok: true, ...result }, 200);
+      return jsonResponse(
+        { ok: true, elapsedMs: Date.now() - startMs, ...result },
+        200,
+      );
     } catch (err) {
       trace.push(err.message);
     }
@@ -475,6 +481,7 @@ export default async (req) => {
   return jsonResponse(
     {
       ok: false,
+      elapsedMs: Date.now() - startMs,
       error: `Todos los motores fallaron temporalmente. Detalle: ${trace.join(
         ' || ',
       )}`,
