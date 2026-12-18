@@ -22,14 +22,26 @@ import 'providers/count_history_provider.dart';
 import 'services/gemini_vision_counter.dart';
 import 'services/object_counter_engine.dart';
 
+const String _defaultAuraCloudUrl =
+    'https://aurascanoficial.netlify.app/.netlify/functions/aura-count';
 const String _envAuraCloudUrl =
     String.fromEnvironment('AURA_COUNT_URL', defaultValue: '');
 const String _envAuraCloudToken =
     String.fromEnvironment('AURA_APP_TOKEN', defaultValue: '');
 
-enum _CountInteractionMode {
-  aiVision,
-  sample,
+const List<String> _quickMaterialChips = [
+  'Madera',
+  'Tubos',
+  'Burbujeros',
+  'Frascos',
+  'Cajas',
+  'Lapiceros',
+  'Caramelos',
+];
+
+enum _CountToolMode {
+  touch,
+  zone,
   manual,
 }
 
@@ -55,16 +67,19 @@ class _CountScreenState extends ConsumerState<CountScreen>
   Uint8List? _imageBytes;
   ui.Image? _decodedImage;
   List<CountPin> _pins = const [];
-  List<VisionBox> _boxes = const [];
   final List<List<CountPin>> _history = [];
 
-  _CountInteractionMode _mode = _CountInteractionMode.aiVision;
+  _CountToolMode _mode = _CountToolMode.touch;
+  bool _massiveMode = false;
   Offset? _lastSampleNorm;
+  Rect? _zoneNorm;
+  Offset? _dragStartNorm;
+
   String _detectedLabel = '';
-  String _confidence = '';
   String _aiNotes = '';
   String _lastEngineLabel = '';
-  bool _showBoxes = true;
+  int _lastElapsedMs = 0;
+  int _activeRequestId = 0;
   bool _detecting = false;
   bool _exporting = false;
   bool _savingRecord = false;
@@ -72,7 +87,10 @@ class _CountScreenState extends ConsumerState<CountScreen>
 
   String _effectiveCloudUrl(AppPreferences prefs) {
     final fromPrefs = prefs.auraCloudUrl.trim();
-    return fromPrefs.isNotEmpty ? fromPrefs : _envAuraCloudUrl.trim();
+    if (fromPrefs.isNotEmpty) return fromPrefs;
+    final fromEnv = _envAuraCloudUrl.trim();
+    if (fromEnv.isNotEmpty) return fromEnv;
+    return _defaultAuraCloudUrl;
   }
 
   String _effectiveCloudToken(AppPreferences prefs) {
@@ -80,23 +98,24 @@ class _CountScreenState extends ConsumerState<CountScreen>
     return fromPrefs.isNotEmpty ? fromPrefs : _envAuraCloudToken.trim();
   }
 
-  bool _hasVisionReady(AppPreferences prefs) {
-    return _effectiveCloudUrl(prefs).isNotEmpty || prefs.hasGeminiApiKey;
-  }
-
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _targetController.addListener(_onTargetChanged);
     final initial = widget.initialRecoveredBytes;
     if (initial != null && initial.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _applyPickedBytes(initial, autoTriggerAi: true);
+        _applyPickedBytes(initial);
       });
     } else {
       _recoverLostCameraImage();
     }
+  }
+
+  void _onTargetChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -109,6 +128,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _targetController.removeListener(_onTargetChanged);
     _decodedImage?.dispose();
     _transformController.dispose();
     _targetController.dispose();
@@ -125,17 +145,14 @@ class _CountScreenState extends ConsumerState<CountScreen>
       if (file == null) return;
       final bytes = await file.readAsBytes();
       if (!mounted || bytes.isEmpty) return;
-      await _applyPickedBytes(bytes, autoTriggerAi: true);
+      await _applyPickedBytes(bytes);
     } catch (_) {
     } finally {
       _checkingLostData = false;
     }
   }
 
-  Future<void> _applyPickedBytes(
-    Uint8List bytes, {
-    required bool autoTriggerAi,
-  }) async {
+  Future<void> _applyPickedBytes(Uint8List bytes) async {
     final completer = Completer<ui.Image>();
     ui.decodeImageFromList(bytes, completer.complete);
     final img = await completer.future;
@@ -144,76 +161,75 @@ class _CountScreenState extends ConsumerState<CountScreen>
       return;
     }
 
+    _activeRequestId++;
     _decodedImage?.dispose();
     _transformController.value = Matrix4.identity();
     setState(() {
       _imageBytes = bytes;
       _decodedImage = img;
+      _mode = _CountToolMode.touch;
       _pins = const [];
-      _boxes = const [];
       _history.clear();
       _lastSampleNorm = null;
+      _zoneNorm = null;
+      _dragStartNorm = null;
       _detectedLabel = '';
-      _confidence = '';
       _aiNotes = '';
       _lastEngineLabel = '';
+      _lastElapsedMs = 0;
       _detecting = false;
     });
-
-    if (autoTriggerAi) {
-      final prefs = ref.read(preferencesProvider);
-      if (_mode == _CountInteractionMode.aiVision && _hasVisionReady(prefs)) {
-        await _runAiVisionCount();
-      }
-    }
   }
 
   void _pushHistory() {
     _history.add(List<CountPin>.from(_pins));
-    if (_history.length > 25) {
-      _history.removeAt(0);
-    }
+    if (_history.length > 25) _history.removeAt(0);
   }
 
-  Future<bool> _openQuickApiKeyDialog() async {
+  void _cancelActiveDetection() {
+    _activeRequestId++;
+    if (mounted) setState(() => _detecting = false);
+  }
+
+  Future<bool> _openCloudConfigDialog() async {
     final prefs = ref.read(preferencesProvider);
-    final cloudUrlCtrl = TextEditingController(text: prefs.auraCloudUrl);
+    final cloudUrlCtrl = TextEditingController(
+      text: _effectiveCloudUrl(prefs),
+    );
     final cloudTokenCtrl = TextEditingController(text: prefs.auraCloudToken);
-    final keyCtrl = TextEditingController(text: prefs.geminiApiKey);
-    var selectedModel = prefs.geminiVisionModel;
-    var obscureKey = true;
+    var selectedModel = prefs.geminiVisionModel.contains('2.5-pro')
+        ? 'gemini-3.8-flash'
+        : prefs.geminiVisionModel;
     var obscureToken = true;
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setModalState) => AlertDialog(
-          title: const Text('Motor Visión IA (AURA Cloud)'),
+          title: const Text('Motor AURA Cloud v5'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Recomendado (Producción): conecta tu servidor Netlify Multi-Motor (Gemini + Respaldo automático) para estabilidad total sin claves en el teléfono.',
+                  'Motor 100 % online por puntos rápidos + cuadrícula masiva 2×2. Si no tienes señal, la app te ofrece conteo Offline automático.',
                   style: TextStyle(fontSize: 12, height: 1.35),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 TextField(
                   controller: cloudUrlCtrl,
                   keyboardType: TextInputType.url,
                   decoration: const InputDecoration(
                     labelText: 'URL AURA Cloud (Netlify)',
-                    hintText: 'https://tu-sitio.netlify.app/.netlify/functions/aura-count',
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 TextField(
                   controller: cloudTokenCtrl,
                   obscureText: obscureToken,
                   decoration: InputDecoration(
-                    labelText: 'App Token (opcional)',
-                    hintText: 'X-Aura-App-Token',
+                    labelText: 'App Token (AURA_APP_TOKEN)',
                     suffixIcon: IconButton(
                       onPressed: () =>
                           setModalState(() => obscureToken = !obscureToken),
@@ -226,33 +242,9 @@ class _CountScreenState extends ConsumerState<CountScreen>
                     ),
                   ),
                 ),
-                const Divider(height: 22),
+                const SizedBox(height: 12),
                 const Text(
-                  'Respaldo directo Gemini (opcional):',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: keyCtrl,
-                  obscureText: obscureKey,
-                  decoration: InputDecoration(
-                    labelText: 'Gemini API Key (opcional)',
-                    hintText: 'aistudio.google.com/api-keys',
-                    suffixIcon: IconButton(
-                      onPressed: () =>
-                          setModalState(() => obscureKey = !obscureKey),
-                      icon: Icon(
-                        obscureKey
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
-                        size: 19,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                const Text(
-                  'Modelo preferido:',
+                  'Modelo primario:',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),
@@ -268,17 +260,17 @@ class _CountScreenState extends ConsumerState<CountScreen>
                       ),
                     ),
                     ChoiceChip(
+                      label: const Text('4 Hydrogen'),
+                      selected: selectedModel == 'gemini-4-hydrogen',
+                      onSelected: (_) => setModalState(
+                        () => selectedModel = 'gemini-4-hydrogen',
+                      ),
+                    ),
+                    ChoiceChip(
                       label: const Text('2.5 Flash'),
                       selected: selectedModel == 'gemini-2.5-flash',
                       onSelected: (_) => setModalState(
                         () => selectedModel = 'gemini-2.5-flash',
-                      ),
-                    ),
-                    ChoiceChip(
-                      label: const Text('2.5 Pro'),
-                      selected: selectedModel == 'gemini-2.5-pro',
-                      onSelected: (_) => setModalState(
-                        () => selectedModel = 'gemini-2.5-pro',
                       ),
                     ),
                   ],
@@ -293,7 +285,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Guardar motor'),
+              child: const Text('Guardar'),
             ),
           ],
         ),
@@ -302,21 +294,19 @@ class _CountScreenState extends ConsumerState<CountScreen>
 
     final trimmedUrl = cloudUrlCtrl.text.trim();
     final trimmedToken = cloudTokenCtrl.text.trim();
-    final trimmedKey = keyCtrl.text.trim();
     cloudUrlCtrl.dispose();
     cloudTokenCtrl.dispose();
-    keyCtrl.dispose();
 
     if (saved == true && mounted) {
       await ref.read(preferencesProvider.notifier).setAuraCloudConfig(
-            url: trimmedUrl,
+            url: trimmedUrl.isNotEmpty ? trimmedUrl : _defaultAuraCloudUrl,
             token: trimmedToken,
           );
       await ref.read(preferencesProvider.notifier).setGeminiVisionConfig(
-            apiKey: trimmedKey,
+            apiKey: '',
             model: selectedModel,
           );
-      return trimmedUrl.isNotEmpty || trimmedKey.isNotEmpty;
+      return true;
     }
     return false;
   }
@@ -326,18 +316,16 @@ class _CountScreenState extends ConsumerState<CountScreen>
       final picked = await _picker.pickImage(
         source: fromCamera ? ImageSource.camera : ImageSource.gallery,
         imageQuality: 80,
-        maxWidth: 1280,
-        maxHeight: 1280,
+        maxWidth: 1400,
+        maxHeight: 1400,
       );
       if (picked == null) {
-        if (fromCamera) {
-          await _recoverLostCameraImage();
-        }
+        if (fromCamera) await _recoverLostCameraImage();
         return;
       }
       final bytes = await picked.readAsBytes();
       if (!mounted || bytes.isEmpty) return;
-      await _applyPickedBytes(bytes, autoTriggerAi: true);
+      await _applyPickedBytes(bytes);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -346,43 +334,57 @@ class _CountScreenState extends ConsumerState<CountScreen>
     }
   }
 
-  Future<void> _runAiVisionCount({Offset? sampleNorm}) async {
+  Future<void> _showOfflineFallbackDialog({Offset? sampleNorm}) async {
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.wifi_off_rounded, color: Color(0xFFF59E0B)),
+            SizedBox(width: 8),
+            Expanded(child: Text('Sin conexión a internet')),
+          ],
+        ),
+        content: const Text(
+          'No se pudo contactar a AURA Cloud. ¿Qué prefieres hacer ahora?\n\n'
+          '• Conteo Offline (Local): calcula en tu celular al instante para que afines tocando (+1 / -1).\n'
+          '• Guardar pendiente: archiva esta foto en tu historial para contarla con IA apenas vuelva la señal.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'pending'),
+            child: const Text('Guardar pendiente'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(dialogContext, 'offline'),
+            icon: const Icon(Icons.memory_rounded, size: 18),
+            label: const Text('Contar Offline'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || action == null) return;
+    if (action == 'offline') {
+      await _runLocalOfflineCount(sampleNorm: sampleNorm);
+    } else if (action == 'pending') {
+      final name = _targetController.text.trim().isNotEmpty
+          ? '[Pendiente IA] ${_targetController.text.trim()}'
+          : '[Pendiente IA] Conteo offline';
+      await _saveRecordToHistory(label: name, forceModeLabel: 'Pendiente IA');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Foto guardada en Historial como "$name".')),
+      );
+    }
+  }
+
+  Future<void> _runCloudCount({Offset? sampleNorm}) async {
     final bytes = _imageBytes;
     if (bytes == null || _detecting) return;
 
-    var prefs = ref.read(preferencesProvider);
-    if (!_hasVisionReady(prefs)) {
-      final choice = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Activa Visión IA para precisión real'),
-          content: const Text(
-            'Conecta tu servidor AURA Cloud (Netlify Multi-Motor) o una clave directa de Gemini para reconocer objetos reales e ignorar fondos y reflejos.\n\n'
-            '¿Cómo deseas continuar?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, 'local'),
-              child: const Text('Local básico'),
-            ),
-            ElevatedButton.icon(
-              onPressed: () => Navigator.pop(dialogContext, 'setup'),
-              icon: const Icon(Icons.cloud_done_outlined, size: 18),
-              label: const Text('Configurar motor IA'),
-            ),
-          ],
-        ),
-      );
-
-      if (!mounted || choice == null) return;
-      if (choice == 'local') {
-        await _runLocalFallbackCount(sampleNorm: sampleNorm);
-        return;
-      }
-      final configured = await _openQuickApiKeyDialog();
-      if (!configured || !mounted) return;
-      prefs = ref.read(preferencesProvider);
-    }
+    final prefs = ref.read(preferencesProvider);
+    final reqId = ++_activeRequestId;
 
     setState(() {
       _detecting = true;
@@ -392,45 +394,61 @@ class _CountScreenState extends ConsumerState<CountScreen>
     try {
       final result = await GeminiVisionCounter.countObjects(
         bytes: bytes,
-        apiKey: prefs.geminiApiKey,
-        model: prefs.geminiVisionModel,
-        targetDescription:
-            sampleNorm == null ? _targetController.text.trim() : '',
-        sampleX: sampleNorm?.dx,
-        sampleY: sampleNorm?.dy,
         cloudUrl: _effectiveCloudUrl(prefs),
         cloudToken: _effectiveCloudToken(prefs),
-      ).timeout(const Duration(seconds: 32));
+        model: prefs.geminiVisionModel.contains('2.5-pro')
+            ? 'gemini-3.8-flash'
+            : prefs.geminiVisionModel,
+        targetDescription: _targetController.text.trim(),
+        sampleX: sampleNorm?.dx,
+        sampleY: sampleNorm?.dy,
+        cropRect: _zoneNorm,
+        massive: _massiveMode,
+      ).timeout(const Duration(seconds: 24));
 
-      if (!mounted) return;
+      if (!mounted || reqId != _activeRequestId) return;
       _pushHistory();
       HapticFeedback.mediumImpact();
       setState(() {
         _pins = result.pins;
-        _boxes = result.boxes;
         _detectedLabel = result.detectedLabel;
-        _confidence = result.confidence;
         _aiNotes = result.notes;
-        _lastEngineLabel = 'Visión IA (${result.modelUsed})';
+        _lastEngineLabel = result.modelUsed;
+        _lastElapsedMs = result.elapsedMs;
       });
+    } on VisionNetworkException {
+      if (!mounted || reqId != _activeRequestId) return;
+      setState(() => _detecting = false);
+      await _showOfflineFallbackDialog(sampleNorm: sampleNorm);
+      return;
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            e.toString().replaceFirst('Exception: ', ''),
+      if (!mounted || reqId != _activeRequestId) return;
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      if (msg.contains('401') || msg.toLowerCase().contains('token')) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Token inválido. Verifica tu App Token en la nube superior.'),
           ),
-        ),
+        );
+        setState(() => _detecting = false);
+        await _openCloudConfigDialog();
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg)),
       );
     } finally {
-      if (mounted) setState(() => _detecting = false);
+      if (mounted && reqId == _activeRequestId) {
+        setState(() => _detecting = false);
+      }
     }
   }
 
-  Future<void> _runLocalFallbackCount({Offset? sampleNorm}) async {
+  Future<void> _runLocalOfflineCount({Offset? sampleNorm}) async {
     final bytes = _imageBytes;
     if (bytes == null || _detecting) return;
 
+    final reqId = ++_activeRequestId;
     setState(() {
       _detecting = true;
       if (sampleNorm != null) _lastSampleNorm = sampleNorm;
@@ -451,35 +469,55 @@ class _CountScreenState extends ConsumerState<CountScreen>
           sensitivity: 0.45,
         );
       }
-      if (!mounted) return;
+      if (!mounted || reqId != _activeRequestId) return;
+      final zone = _zoneNorm;
+      final scoped = zone == null
+          ? detected
+          : detected
+              .where((p) => zone.contains(Offset(p.x, p.y)))
+              .toList();
+
       _pushHistory();
       HapticFeedback.lightImpact();
       setState(() {
-        _pins = detected;
-        _boxes = const [];
+        _pins = scoped;
         _detectedLabel = _targetController.text.trim().isNotEmpty
             ? _targetController.text.trim()
-            : 'Conteo local';
-        _confidence = 'baja';
-        _aiNotes = 'Modo local básico. Conecta Visión IA para mayor exactitud.';
-        _lastEngineLabel = 'Local básico';
+            : 'Conteo Offline';
+        _aiNotes = 'Motor local sin internet · Toca para ajustar (+1 / -1).';
+        _lastEngineLabel = 'Offline local';
+        _lastElapsedMs = 0;
       });
     } finally {
-      if (mounted) setState(() => _detecting = false);
+      if (mounted && reqId == _activeRequestId) {
+        setState(() => _detecting = false);
+      }
     }
   }
 
   void _handleImageTap(Offset localPos, Size boxSize) {
     if (_detecting || boxSize.width <= 0 || boxSize.height <= 0) return;
+    if (_mode == _CountToolMode.zone) return;
 
     final nx = (localPos.dx / boxSize.width).clamp(0.0, 1.0);
     final ny = (localPos.dy / boxSize.height).clamp(0.0, 1.0);
 
-    if (_mode == _CountInteractionMode.sample && _lastSampleNorm == null) {
-      _runAiVisionCount(sampleNorm: Offset(nx, ny));
+    // En modo Tocar, el primer toque elige el objeto y dispara el conteo
+    if (_mode == _CountToolMode.touch && _lastSampleNorm == null) {
+      if (_zoneNorm != null && !_zoneNorm!.contains(Offset(nx, ny))) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Toca un objeto DENTRO del recuadro azul, o borra la zona.'),
+          ),
+        );
+        return;
+      }
+      HapticFeedback.selectionClick();
+      _runCloudCount(sampleNorm: Offset(nx, ny));
       return;
     }
 
+    // Ajuste táctil (+1 / -1)
     final zoom = math.max(1.0, _transformController.value.getMaxScaleOnAxis());
     final hitRadiusPx = 22.0 / zoom;
     int? hitIdx;
@@ -508,23 +546,75 @@ class _CountScreenState extends ConsumerState<CountScreen>
     }
   }
 
-  void _undo() {
-    if (_history.isEmpty) return;
-    HapticFeedback.selectionClick();
+  void _onZonePanStart(DragStartDetails details, Size size) {
+    if (_mode != _CountToolMode.zone || _detecting) return;
+    final p = Offset(
+      (details.localPosition.dx / size.width).clamp(0.0, 1.0),
+      (details.localPosition.dy / size.height).clamp(0.0, 1.0),
+    );
     setState(() {
-      _pins = _history.removeLast();
+      _dragStartNorm = p;
+      _zoneNorm = Rect.fromPoints(p, p);
+      _lastSampleNorm = null;
     });
   }
 
+  void _onZonePanUpdate(DragUpdateDetails details, Size size) {
+    if (_mode != _CountToolMode.zone || _dragStartNorm == null || _detecting) {
+      return;
+    }
+    final cur = Offset(
+      (details.localPosition.dx / size.width).clamp(0.0, 1.0),
+      (details.localPosition.dy / size.height).clamp(0.0, 1.0),
+    );
+    setState(() {
+      _zoneNorm = Rect.fromPoints(_dragStartNorm!, cur);
+    });
+  }
+
+  void _onZonePanEnd(DragEndDetails details) {
+    if (_mode != _CountToolMode.zone) return;
+    final z = _zoneNorm;
+    _dragStartNorm = null;
+    if (z == null || z.width < 0.06 || z.height < 0.06) {
+      setState(() => _zoneNorm = null);
+      return;
+    }
+    HapticFeedback.selectionClick();
+    // Pasa automáticamente a modo Tocar para que el usuario elija un objeto adentro o pulse Contar zona
+    setState(() => _mode = _CountToolMode.touch);
+  }
+
+  void _resetForNewTouch() {
+    HapticFeedback.selectionClick();
+    if (_pins.isNotEmpty) _pushHistory();
+    setState(() {
+      _mode = _CountToolMode.touch;
+      _lastSampleNorm = null;
+      _pins = const [];
+      _detectedLabel = '';
+      _aiNotes = '';
+      _lastElapsedMs = 0;
+    });
+  }
+
+  void _undo() {
+    if (_history.isEmpty) return;
+    HapticFeedback.selectionClick();
+    setState(() => _pins = _history.removeLast());
+  }
+
   void _clearPins() {
-    if (_pins.isEmpty && _lastSampleNorm == null && _boxes.isEmpty) return;
+    if (_pins.isEmpty && _lastSampleNorm == null && _zoneNorm == null) return;
     _pushHistory();
     HapticFeedback.mediumImpact();
     setState(() {
       _pins = const [];
-      _boxes = const [];
       _lastSampleNorm = null;
+      _zoneNorm = null;
+      _detectedLabel = '';
       _aiNotes = '';
+      _lastElapsedMs = 0;
     });
   }
 
@@ -532,6 +622,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
     required String label,
     String linkedInventoryId = '',
     String linkedInventoryName = '',
+    String? forceModeLabel,
   }) async {
     final bytes = _imageBytes;
     var thumbB64 = '';
@@ -546,9 +637,10 @@ class _CountScreenState extends ConsumerState<CountScreen>
       id: 'cnt_${now.microsecondsSinceEpoch}',
       label: label.trim().isNotEmpty ? label.trim() : 'Conteo visual',
       totalCount: _pins.length,
-      modeLabel: _lastEngineLabel.isNotEmpty
-          ? _lastEngineLabel
-          : (_mode == _CountInteractionMode.manual ? 'Manual' : 'AURA COUNT'),
+      modeLabel: forceModeLabel ??
+          (_lastEngineLabel.isNotEmpty
+              ? _lastEngineLabel
+              : (_mode == _CountToolMode.manual ? 'Manual' : 'AURA COUNT v5')),
       pins: List<CountPin>.from(_pins),
       createdAt: now,
       linkedInventoryId: linkedInventoryId,
@@ -604,7 +696,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Conteo "${label.isEmpty ? defaultLabel : label}" (${_pins.length}) guardado en tu historial.',
+            'Conteo "${label.isEmpty ? defaultLabel : label}" (${_pins.length}) guardado.',
           ),
         ),
       );
@@ -933,30 +1025,23 @@ class _CountScreenState extends ConsumerState<CountScreen>
       Paint()..filterQuality = FilterQuality.high,
     );
 
-    if (_showBoxes && _boxes.isNotEmpty) {
-      for (final box in _boxes) {
-        final rect = Rect.fromLTRB(
-          box.xmin * drawW,
-          box.ymin * drawH,
-          box.xmax * drawW,
-          box.ymax * drawH,
-        );
-        final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
-        canvas.drawRRect(
-          rrect,
-          Paint()..color = const Color(0xFF00A8FF).withAlpha(24),
-        );
-        canvas.drawRRect(
-          rrect,
-          Paint()
-            ..color = const Color(0xFF00A8FF).withAlpha(180)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.0,
-        );
-      }
+    if (_zoneNorm != null) {
+      final zr = Rect.fromLTRB(
+        _zoneNorm!.left * drawW,
+        _zoneNorm!.top * drawH,
+        _zoneNorm!.right * drawW,
+        _zoneNorm!.bottom * drawH,
+      );
+      canvas.drawRect(
+        zr,
+        Paint()
+          ..color = const Color(0xFF00A8FF)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.0,
+      );
     }
 
-    final radius = (math.min(drawW, drawH) * 0.022).clamp(13.0, 28.0);
+    final radius = (math.min(drawW, drawH) * 0.020).clamp(11.0, 24.0);
     for (var i = 0; i < _pins.length; i++) {
       final pin = _pins[i];
       final center = Offset(pin.x * drawW, pin.y * drawH);
@@ -983,7 +1068,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
           text: '${i + 1}',
           style: TextStyle(
             color: Colors.white,
-            fontSize: radius * 0.95,
+            fontSize: radius * 0.92,
             fontWeight: FontWeight.w800,
           ),
         ),
@@ -1137,8 +1222,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
     List<CountRecord> records,
     Color accent,
   ) {
-    final hasCloud = _effectiveCloudUrl(prefs).isNotEmpty;
-    final visionReady = _hasVisionReady(prefs);
+    final hasToken = _effectiveCloudToken(prefs).isNotEmpty;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
@@ -1147,16 +1231,15 @@ class _CountScreenState extends ConsumerState<CountScreen>
           color: const Color(0xFF0F172A),
           borderRadius: BorderRadius.circular(14),
           child: InkWell(
-            onTap: _openQuickApiKeyDialog,
+            onTap: _openCloudConfigDialog,
             borderRadius: BorderRadius.circular(14),
             child: Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: visionReady
-                      ? const Color(0xFF10B981).withAlpha(150)
-                      : accent.withAlpha(150),
+                  color: (hasToken ? const Color(0xFF10B981) : accent)
+                      .withAlpha(150),
                 ),
               ),
               child: Row(
@@ -1165,17 +1248,13 @@ class _CountScreenState extends ConsumerState<CountScreen>
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(
-                      color: (visionReady ? const Color(0xFF10B981) : accent)
+                      color: (hasToken ? const Color(0xFF10B981) : accent)
                           .withAlpha(32),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Icon(
-                      hasCloud
-                          ? Icons.cloud_done_rounded
-                          : (visionReady
-                              ? Icons.verified_rounded
-                              : Icons.auto_awesome_rounded),
-                      color: visionReady ? const Color(0xFF34D399) : accent,
+                      Icons.cloud_done_rounded,
+                      color: hasToken ? const Color(0xFF34D399) : accent,
                       size: 21,
                     ),
                   ),
@@ -1185,11 +1264,9 @@ class _CountScreenState extends ConsumerState<CountScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          hasCloud
-                              ? 'AURA Cloud Multi-Motor activo'
-                              : (visionReady
-                                  ? 'Visión IA conectada (${prefs.geminiVisionModel})'
-                                  : 'Conecta AURA Cloud o Visión IA'),
+                          hasToken
+                              ? 'AURA Cloud v5 · Rápido + Masivo'
+                              : 'AURA Cloud v5 listo (agrega tu App Token)',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 13.5,
@@ -1197,31 +1274,20 @@ class _CountScreenState extends ConsumerState<CountScreen>
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Text(
-                          hasCloud
-                              ? 'Respaldo automático anti-503 y filtro geométrico NMS activos.'
-                              : (visionReady
-                                  ? 'Modo directo activo. Toca para configurar servidor Netlify.'
-                                  : 'Configura tu servidor Netlify o clave Gemini para contar piezas reales.'),
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 11.5,
-                          ),
+                        const Text(
+                          'Puntos rápidos 2–4s, recorte de zona, cuadrícula 2×2 y respaldo Offline.',
+                          style: TextStyle(color: Colors.white70, fontSize: 11.5),
                         ),
                       ],
                     ),
                   ),
-                  const Icon(
-                    Icons.chevron_right_rounded,
-                    color: Colors.white54,
-                  ),
+                  const Icon(Icons.chevron_right_rounded, color: Colors.white54),
                 ],
               ),
             ),
           ),
         ),
         const SizedBox(height: 18),
-
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -1239,15 +1305,11 @@ class _CountScreenState extends ConsumerState<CountScreen>
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(color: accent.withAlpha(110)),
                 ),
-                child: Icon(
-                  Icons.format_list_numbered_rtl_rounded,
-                  size: 32,
-                  color: accent,
-                ),
+                child: Icon(Icons.grid_view_rounded, size: 32, color: accent),
               ),
               const SizedBox(height: 14),
               const Text(
-                'Conteo visual auditado',
+                'Conteo rápido y masivo',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 18,
@@ -1256,7 +1318,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
               ),
               const SizedBox(height: 6),
               const Text(
-                'Toma una foto a tablas, frascos, cajas o insumos. La IA coloca un número sobre cada pieza para que verifiques al 100 % y lo envíes directo a tu Inventario.',
+                'Toma la foto, encierra la pila (madera, tubos, cajas) o toca 1 unidad. Activa "Masivo" para lotes grandes de 50+ piezas.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Colors.white70,
@@ -1290,11 +1352,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
                       ),
                       onPressed: () => _pickPhoto(fromCamera: false),
                       icon: const Icon(Icons.photo_library_outlined, size: 18),
-                      label: const Text(
-                        'Galería',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      label: const Text('Galería', maxLines: 1),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1320,7 +1378,6 @@ class _CountScreenState extends ConsumerState<CountScreen>
           ),
         ),
         const SizedBox(height: 22),
-
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -1339,7 +1396,6 @@ class _CountScreenState extends ConsumerState<CountScreen>
           ],
         ),
         const SizedBox(height: 10),
-
         if (records.isEmpty)
           Container(
             padding: const EdgeInsets.all(20),
@@ -1349,7 +1405,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
               border: Border.all(color: const Color(0xFF1E293B)),
             ),
             child: const Text(
-              'Aquí aparecerán tus conteos guardados con su foto, fecha y vínculo directo al producto en AURA INVENTORY.',
+              'Aquí aparecerán tus conteos guardados y fotos pendientes offline.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white60, fontSize: 12.5),
             ),
@@ -1387,10 +1443,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
                                 width: 52,
                                 height: 52,
                                 color: const Color(0xFF162033),
-                                child: Icon(
-                                  Icons.image_outlined,
-                                  color: accent,
-                                ),
+                                child: Icon(Icons.image_outlined, color: accent),
                               ),
                       ),
                       const SizedBox(width: 12),
@@ -1428,7 +1481,8 @@ class _CountScreenState extends ConsumerState<CountScreen>
                                     vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFF10B981).withAlpha(32),
+                                    color:
+                                        const Color(0xFF10B981).withAlpha(32),
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
@@ -1496,17 +1550,24 @@ class _CountScreenState extends ConsumerState<CountScreen>
     final accent =
         colors.isExecutiveGold ? colors.accent : const Color(0xFF00A8FF);
     final img = _decodedImage;
-    final visionReady = _hasVisionReady(prefs);
+    final targetText = _targetController.text.trim();
+    final elapsedText =
+        _lastElapsedMs > 0 ? '${(_lastElapsedMs / 1000).toStringAsFixed(1)}s' : '';
 
-    final helperText = switch (_mode) {
-      _CountInteractionMode.aiVision =>
-        'IA Visión: verifica los pines o toca la foto para sumar (+1) / quitar (-1).',
-      _CountInteractionMode.sample => _lastSampleNorm == null
-          ? 'Toca 1 objeto ejemplo en la foto para contar todas las piezas iguales.'
-          : 'Muestra IA activa • Toca para afinar (+1 / -1) o "Nueva muestra".',
-      _CountInteractionMode.manual =>
-        'Manual: toca cada objeto para numerarlo (+1) o sobre un pin para borrar.',
+    final bannerTitle = switch (_mode) {
+      _CountToolMode.zone => 'Dibuja un recuadro sobre la pila que quieres contar',
+      _CountToolMode.touch => _zoneNorm != null
+          ? 'Zona aislada · Toca 1 objeto adentro o pulsa "Contar"'
+          : (targetText.isNotEmpty
+              ? 'Toca 1 "$targetText" en la foto para contar'
+              : 'Toca el objeto que quieres contar'),
+      _CountToolMode.manual => 'Manual · Toca cada unidad (+1) o un pin (-1)',
     };
+
+    final showFloatingGuide =
+        !_detecting &&
+        ((_mode == _CountToolMode.zone) ||
+            (_mode == _CountToolMode.touch && _lastSampleNorm == null && _pins.isEmpty));
 
     return Scaffold(
       backgroundColor: const Color(0xFF070B12),
@@ -1522,37 +1583,26 @@ class _CountScreenState extends ConsumerState<CountScreen>
         title: const Text('AURA COUNT'),
         actions: [
           IconButton(
-            tooltip: 'Configurar motor Visión IA',
-            onPressed: _openQuickApiKeyDialog,
+            tooltip: 'Configurar AURA Cloud',
+            onPressed: _openCloudConfigDialog,
             icon: Icon(
-              _effectiveCloudUrl(prefs).isNotEmpty
-                  ? Icons.cloud_done_outlined
-                  : Icons.vpn_key_outlined,
-              color: visionReady
+              Icons.cloud_done_outlined,
+              color: _effectiveCloudToken(prefs).isNotEmpty
                   ? const Color(0xFF34D399)
                   : Colors.amberAccent,
             ),
           ),
           if (_imageBytes != null) ...[
-            if (_boxes.isNotEmpty)
-              IconButton(
-                tooltip: _showBoxes ? 'Ocultar cajas' : 'Mostrar cajas',
-                onPressed: () => setState(() => _showBoxes = !_showBoxes),
-                icon: Icon(
-                  _showBoxes
-                      ? Icons.select_all_rounded
-                      : Icons.crop_free_rounded,
-                  color: _showBoxes ? accent : Colors.white54,
-                ),
-              ),
             IconButton(
               tooltip: 'Deshacer',
               onPressed: _history.isEmpty ? null : _undo,
               icon: const Icon(Icons.undo_rounded),
             ),
             IconButton(
-              tooltip: 'Limpiar pines',
-              onPressed: _pins.isEmpty && _boxes.isEmpty ? null : _clearPins,
+              tooltip: 'Limpiar todo',
+              onPressed: (_pins.isEmpty && _zoneNorm == null && _lastSampleNorm == null)
+                  ? null
+                  : _clearPins,
               icon: const Icon(Icons.cleaning_services_outlined),
             ),
             PopupMenuButton<String>(
@@ -1565,30 +1615,43 @@ class _CountScreenState extends ConsumerState<CountScreen>
                     )
                   : const Icon(Icons.more_vert_rounded),
               onSelected: (value) {
+                if (value == 'offline_now') {
+                  _runLocalOfflineCount(sampleNorm: _lastSampleNorm);
+                }
                 if (value == 'png') _exportEvidence(asPdf: false);
                 if (value == 'pdf') _exportEvidence(asPdf: true);
                 if (value == 'inventory') context.push('/inventory');
                 if (value == 'camera') _pickPhoto(fromCamera: true);
                 if (value == 'gallery') _pickPhoto(fromCamera: false);
                 if (value == 'close_photo') {
+                  _activeRequestId++;
                   setState(() {
+                    _detecting = false;
                     _imageBytes = null;
                     _decodedImage?.dispose();
                     _decodedImage = null;
                     _pins = const [];
-                    _boxes = const [];
+                    _zoneNorm = null;
                     _lastSampleNorm = null;
+                    _detectedLabel = '';
+                    _aiNotes = '';
+                    _lastElapsedMs = 0;
                   });
                 }
               },
               itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: 'offline_now',
+                  child: Text('Contar sin internet (Motor Offline)'),
+                ),
+                const PopupMenuDivider(),
                 const PopupMenuItem(
                   value: 'png',
                   child: Text('Compartir foto con números (PNG)'),
                 ),
                 const PopupMenuItem(
                   value: 'pdf',
-                  child: Text('Exportar informe de conteo (PDF)'),
+                  child: Text('Exportar informe (PDF)'),
                 ),
                 const PopupMenuItem(
                   value: 'inventory',
@@ -1606,7 +1669,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
                 ),
                 const PopupMenuItem(
                   value: 'close_photo',
-                  child: Text('Volver al historial de conteos'),
+                  child: Text('Volver al historial'),
                 ),
               ],
             ),
@@ -1620,111 +1683,116 @@ class _CountScreenState extends ConsumerState<CountScreen>
                 Container(
                   padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
                   color: const Color(0xFF0B1220),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 6,
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accent.withAlpha(32),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: accent),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${_pins.length}',
+                              style: GoogleFonts.robotoMono(
+                                color: Colors.white,
+                                fontSize: 22,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
-                            decoration: BoxDecoration(
-                              color: accent.withAlpha(32),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: accent),
+                            const SizedBox(width: 6),
+                            Text(
+                              _pins.length == 1 ? 'unidad' : 'unidades',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  '${_pins.length}',
-                                  style: GoogleFonts.robotoMono(
-                                    color: Colors.white,
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w800,
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (_detectedLabel.isNotEmpty)
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 3,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    _detectedLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  _pins.length == 1 ? 'unidad' : 'unidades',
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (_detectedLabel.isNotEmpty)
-                                  Row(
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          _detectedLabel,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w700,
-                                          ),
+                                  if (elapsedText.isNotEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF10B981).withAlpha(38),
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Text(
+                                        elapsedText,
+                                        style: const TextStyle(
+                                          color: Color(0xFF34D399),
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
                                         ),
                                       ),
-                                      if (_confidence.isNotEmpty) ...[
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 1.5,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: (_confidence == 'alta'
-                                                    ? const Color(0xFF10B981)
-                                                    : (_confidence == 'media'
-                                                        ? const Color(0xFFF59E0B)
-                                                        : Colors.redAccent))
-                                                .withAlpha(42),
-                                            borderRadius:
-                                                BorderRadius.circular(5),
-                                          ),
-                                          child: Text(
-                                            'Conf. $_confidence',
-                                            style: TextStyle(
-                                              color: _confidence == 'alta'
-                                                  ? const Color(0xFF34D399)
-                                                  : (_confidence == 'media'
-                                                      ? const Color(0xFFFBBF24)
-                                                      : Colors.redAccent),
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
+                                    ),
+                                  if (_massiveMode)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF59E0B).withAlpha(38),
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: const Text(
+                                        'MASIVO 2×2',
+                                        style: TextStyle(
+                                          color: Color(0xFFFBBF24),
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
                                         ),
-                                      ],
-                                    ],
-                                  ),
-                                Text(
-                                  _aiNotes.isNotEmpty ? _aiNotes : helperText,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 11,
-                                    height: 1.25,
-                                  ),
-                                ),
-                              ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            Text(
+                              _aiNotes.isNotEmpty
+                                  ? _aiNotes
+                                  : 'Toca la foto para sumar (+1) o sobre un número para quitar (-1).',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 11,
+                                height: 1.25,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -1736,6 +1804,8 @@ class _CountScreenState extends ConsumerState<CountScreen>
                       Positioned.fill(
                         child: InteractiveViewer(
                           transformationController: _transformController,
+                          panEnabled: _mode != _CountToolMode.zone,
+                          scaleEnabled: _mode != _CountToolMode.zone,
                           minScale: 1.0,
                           maxScale: 5.0,
                           boundaryMargin: const EdgeInsets.all(24),
@@ -1756,6 +1826,15 @@ class _CountScreenState extends ConsumerState<CountScreen>
                                         details.localPosition,
                                         size,
                                       ),
+                                      onPanStart: _mode == _CountToolMode.zone
+                                          ? (d) => _onZonePanStart(d, size)
+                                          : null,
+                                      onPanUpdate: _mode == _CountToolMode.zone
+                                          ? (d) => _onZonePanUpdate(d, size)
+                                          : null,
+                                      onPanEnd: _mode == _CountToolMode.zone
+                                          ? _onZonePanEnd
+                                          : null,
                                       child: Stack(
                                         fit: StackFit.expand,
                                         children: [
@@ -1766,14 +1845,9 @@ class _CountScreenState extends ConsumerState<CountScreen>
                                           CustomPaint(
                                             painter: _CountPinsPainter(
                                               pins: _pins,
-                                              boxes: _boxes,
-                                              showBoxes: _showBoxes,
                                               autoColor: accent,
-                                              sampleNorm: _mode ==
-                                                      _CountInteractionMode
-                                                          .sample
-                                                  ? _lastSampleNorm
-                                                  : null,
+                                              sampleNorm: _lastSampleNorm,
+                                              zoneNorm: _zoneNorm,
                                             ),
                                           ),
                                         ],
@@ -1786,23 +1860,135 @@ class _CountScreenState extends ConsumerState<CountScreen>
                           ),
                         ),
                       ),
+
+                      if (showFloatingGuide)
+                        Positioned(
+                          top: 10,
+                          left: 14,
+                          right: 14,
+                          child: IgnorePointer(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xE80B1220),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: (_mode == _CountToolMode.zone
+                                          ? const Color(0xFFF59E0B)
+                                          : accent)
+                                      .withAlpha(190),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    _mode == _CountToolMode.zone
+                                        ? Icons.crop_free_rounded
+                                        : Icons.touch_app_rounded,
+                                    color: _mode == _CountToolMode.zone
+                                        ? const Color(0xFFFBBF24)
+                                        : accent,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      bannerTitle,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+
+                      if (_zoneNorm != null && !_detecting)
+                        Positioned(
+                          bottom: 10,
+                          right: 14,
+                          child: Material(
+                            color: const Color(0xE60B1220),
+                            borderRadius: BorderRadius.circular(20),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(20),
+                              onTap: () => setState(() => _zoneNorm = null),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: Colors.white24),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.close_rounded,
+                                      size: 14,
+                                      color: Colors.white70,
+                                    ),
+                                    SizedBox(width: 4),
+                                    Text(
+                                      'Quitar zona',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+
                       if (_detecting)
                         Positioned.fill(
                           child: Container(
-                            color: Colors.black.withAlpha(155),
+                            color: Colors.black.withAlpha(160),
                             child: Center(
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  CircularProgressIndicator(color: accent),
+                                  CircularProgressIndicator(
+                                    color: _massiveMode
+                                        ? const Color(0xFFF59E0B)
+                                        : accent,
+                                  ),
                                   const SizedBox(height: 12),
-                                  const Text(
-                                    'Analizando piezas con Visión IA...',
-                                    style: TextStyle(
+                                  Text(
+                                    _massiveMode
+                                        ? 'Conteo Masivo 2×2 en paralelo...'
+                                        : (targetText.isNotEmpty
+                                            ? 'Contando "$targetText"...'
+                                            : 'Contando piezas con IA rápida...'),
+                                    style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w600,
                                     ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: Colors.white70,
+                                    ),
+                                    onPressed: _cancelActiveDetection,
+                                    icon: const Icon(Icons.close_rounded, size: 18),
+                                    label: const Text('Cancelar'),
                                   ),
                                 ],
                               ),
@@ -1814,7 +2000,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
                 ),
 
                 Container(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                  padding: const EdgeInsets.fromLTRB(12, 9, 12, 12),
                   decoration: const BoxDecoration(
                     color: Color(0xFF0B1220),
                     border: Border(top: BorderSide(color: Color(0xFF1E293B))),
@@ -1827,50 +2013,99 @@ class _CountScreenState extends ConsumerState<CountScreen>
                         Row(
                           children: [
                             _CountModePill(
-                              label: 'IA Visión',
-                              icon: Icons.auto_awesome_rounded,
-                              selected: _mode == _CountInteractionMode.aiVision,
-                              accent: accent,
-                              onTap: () {
-                                setState(
-                                  () => _mode = _CountInteractionMode.aiVision,
-                                );
-                                _runAiVisionCount();
-                              },
-                            ),
-                            const SizedBox(width: 8),
-                            _CountModePill(
-                              label: _lastSampleNorm == null
-                                  ? 'Por muestra'
-                                  : 'Nueva muestra',
+                              label: _lastSampleNorm == null ? 'Tocar' : 'Cambiar',
                               icon: Icons.touch_app_rounded,
-                              selected: _mode == _CountInteractionMode.sample,
+                              selected: _mode == _CountToolMode.touch,
                               accent: accent,
+                              onTap: _resetForNewTouch,
+                            ),
+                            const SizedBox(width: 6),
+                            _CountModePill(
+                              label: _zoneNorm == null ? 'Zona' : 'Redibujar',
+                              icon: Icons.crop_free_rounded,
+                              selected: _mode == _CountToolMode.zone,
+                              accent: const Color(0xFFF59E0B),
                               onTap: () {
                                 HapticFeedback.selectionClick();
-                                setState(() {
-                                  _mode = _CountInteractionMode.sample;
-                                  _lastSampleNorm = null;
-                                });
+                                setState(() => _mode = _CountToolMode.zone);
                               },
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
+                            _CountModePill(
+                              label: 'Masivo',
+                              icon: Icons.grid_view_rounded,
+                              selected: _massiveMode,
+                              accent: const Color(0xFFF59E0B),
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() => _massiveMode = !_massiveMode);
+                              },
+                            ),
+                            const SizedBox(width: 6),
                             _CountModePill(
                               label: 'Manual',
                               icon: Icons.add_circle_outline_rounded,
-                              selected: _mode == _CountInteractionMode.manual,
-                              accent: accent,
+                              selected: _mode == _CountToolMode.manual,
+                              accent: const Color(0xFF10B981),
                               onTap: () {
                                 HapticFeedback.selectionClick();
-                                setState(
-                                  () => _mode = _CountInteractionMode.manual,
-                                );
+                                setState(() => _mode = _CountToolMode.manual);
                               },
                             ),
                           ],
                         ),
 
-                        if (_mode == _CountInteractionMode.aiVision) ...[
+                        if (_mode != _CountToolMode.manual) ...[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            height: 28,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: _quickMaterialChips.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 6),
+                              itemBuilder: (_, index) {
+                                final chipLabel = _quickMaterialChips[index];
+                                final isSelected = targetText.toLowerCase() ==
+                                    chipLabel.toLowerCase();
+                                return GestureDetector(
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    _targetController.text =
+                                        isSelected ? '' : chipLabel;
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? accent.withAlpha(42)
+                                          : const Color(0xFF162033),
+                                      borderRadius: BorderRadius.circular(99),
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? accent
+                                            : const Color(0xFF283548),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      chipLabel,
+                                      style: TextStyle(
+                                        color:
+                                            isSelected ? accent : Colors.white70,
+                                        fontSize: 11,
+                                        fontWeight: isSelected
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
                           const SizedBox(height: 8),
                           Row(
                             children: [
@@ -1879,23 +2114,34 @@ class _CountScreenState extends ConsumerState<CountScreen>
                                   controller: _targetController,
                                   style: const TextStyle(
                                     color: Colors.white,
-                                    fontSize: 13,
+                                    fontSize: 12.5,
                                   ),
                                   textInputAction: TextInputAction.search,
-                                  onSubmitted: (_) => _runAiVisionCount(),
+                                  onSubmitted: (_) => _runCloudCount(
+                                    sampleNorm: _lastSampleNorm,
+                                  ),
                                   decoration: InputDecoration(
-                                    hintText:
-                                        '¿Qué contar? (ej: tablas, frascos, lapiceros...)',
+                                    hintText: '¿Qué cuentas? (ej: madera, tubos)',
                                     hintStyle: const TextStyle(
                                       color: Colors.white54,
-                                      fontSize: 12,
+                                      fontSize: 11.5,
                                     ),
+                                    suffixIcon: targetText.isNotEmpty
+                                        ? IconButton(
+                                            icon: const Icon(
+                                              Icons.close_rounded,
+                                              size: 16,
+                                              color: Colors.white54,
+                                            ),
+                                            onPressed: _targetController.clear,
+                                          )
+                                        : null,
                                     filled: true,
                                     fillColor: const Color(0xFF162033),
                                     isDense: true,
                                     contentPadding: const EdgeInsets.symmetric(
                                       horizontal: 12,
-                                      vertical: 10,
+                                      vertical: 9,
                                     ),
                                     border: OutlineInputBorder(
                                       borderRadius: BorderRadius.circular(10),
@@ -1918,7 +2164,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
                               ),
                               const SizedBox(width: 8),
                               SizedBox(
-                                height: 40,
+                                height: 38,
                                 child: ElevatedButton(
                                   style: ElevatedButton.styleFrom(
                                     padding: const EdgeInsets.symmetric(
@@ -1927,48 +2173,48 @@ class _CountScreenState extends ConsumerState<CountScreen>
                                   ),
                                   onPressed: _detecting
                                       ? null
-                                      : () => _runAiVisionCount(),
-                                  child: const Text(
-                                    'Contar',
-                                    style: TextStyle(fontSize: 12.5),
+                                      : () => _runCloudCount(
+                                            sampleNorm: _lastSampleNorm,
+                                          ),
+                                  child: Text(
+                                    _zoneNorm != null
+                                        ? 'Contar zona'
+                                        : (_massiveMode ? 'Masivo' : 'Contar'),
+                                    style: const TextStyle(fontSize: 12),
                                   ),
                                 ),
                               ),
                             ],
                           ),
                         ],
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 9),
 
                         Row(
                           children: [
-                            Tooltip(
-                              message: 'Guardar solo en historial de conteos',
-                              child: SizedBox(
-                                width: 46,
-                                height: 44,
-                                child: OutlinedButton(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: Colors.white,
-                                    side:
-                                        const BorderSide(color: Colors.white24),
-                                    padding: EdgeInsets.zero,
-                                  ),
-                                  onPressed: (_savingRecord || _pins.isEmpty)
-                                      ? null
-                                      : _quickSaveOnlyToHistory,
-                                  child: _savingRecord
-                                      ? const SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(
-                                          Icons.bookmark_add_outlined,
-                                          size: 20,
-                                        ),
+                            SizedBox(
+                              width: 44,
+                              height: 42,
+                              child: OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: const BorderSide(color: Colors.white24),
+                                  padding: EdgeInsets.zero,
                                 ),
+                                onPressed: (_savingRecord || _pins.isEmpty)
+                                    ? null
+                                    : _quickSaveOnlyToHistory,
+                                child: _savingRecord
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.bookmark_add_outlined,
+                                        size: 19,
+                                      ),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -1977,7 +2223,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: Colors.white,
                                   side: const BorderSide(color: Colors.white24),
-                                  minimumSize: const Size.fromHeight(44),
+                                  minimumSize: const Size.fromHeight(42),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 8,
                                   ),
@@ -1999,7 +2245,7 @@ class _CountScreenState extends ConsumerState<CountScreen>
                               flex: 2,
                               child: ElevatedButton.icon(
                                 style: ElevatedButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(44),
+                                  minimumSize: const Size.fromHeight(42),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 8,
                                   ),
@@ -2049,10 +2295,10 @@ class _CountModePill extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
           decoration: BoxDecoration(
-            color: selected ? accent.withAlpha(34) : const Color(0xFF162033),
+            color: selected ? accent.withAlpha(38) : const Color(0xFF162033),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
               color: selected ? accent : const Color(0xFF283548),
@@ -2061,12 +2307,8 @@ class _CountModePill extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(
-                icon,
-                size: 15,
-                color: selected ? accent : Colors.white70,
-              ),
-              const SizedBox(width: 5),
+              Icon(icon, size: 14, color: selected ? accent : Colors.white70),
+              const SizedBox(width: 3),
               Flexible(
                 child: Text(
                   label,
@@ -2074,7 +2316,7 @@ class _CountModePill extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: selected ? accent : Colors.white,
-                    fontSize: 11.5,
+                    fontSize: 10.8,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   ),
                 ),
@@ -2091,43 +2333,42 @@ class _CountPinsPainter extends CustomPainter {
   const _CountPinsPainter({
     required this.pins,
     required this.autoColor,
-    this.boxes = const [],
-    this.showBoxes = true,
     this.sampleNorm,
+    this.zoneNorm,
   });
 
   final List<CountPin> pins;
-  final List<VisionBox> boxes;
-  final bool showBoxes;
   final Color autoColor;
   final Offset? sampleNorm;
+  final Rect? zoneNorm;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final radius = (math.min(size.width, size.height) * 0.032).clamp(10.0, 16.0);
+    if (zoneNorm != null) {
+      final zr = Rect.fromLTRB(
+        zoneNorm!.left * size.width,
+        zoneNorm!.top * size.height,
+        zoneNorm!.right * size.width,
+        zoneNorm!.bottom * size.height,
+      );
+      final dimPaint = Paint()..color = Colors.black.withAlpha(115);
+      canvas.drawRect(Rect.fromLTRB(0, 0, size.width, zr.top), dimPaint);
+      canvas.drawRect(Rect.fromLTRB(0, zr.bottom, size.width, size.height), dimPaint);
+      canvas.drawRect(Rect.fromLTRB(0, zr.top, zr.left, zr.bottom), dimPaint);
+      canvas.drawRect(Rect.fromLTRB(zr.right, zr.top, size.width, zr.bottom), dimPaint);
 
-    if (showBoxes && boxes.isNotEmpty) {
-      for (final box in boxes) {
-        final rect = Rect.fromLTRB(
-          box.xmin * size.width,
-          box.ymin * size.height,
-          box.xmax * size.width,
-          box.ymax * size.height,
-        );
-        final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
-        canvas.drawRRect(
-          rrect,
-          Paint()..color = autoColor.withAlpha(24),
-        );
-        canvas.drawRRect(
-          rrect,
-          Paint()
-            ..color = autoColor.withAlpha(175)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.4,
-        );
-      }
+      canvas.drawRect(
+        zr,
+        Paint()
+          ..color = const Color(0xFFF59E0B)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0,
+      );
     }
+
+    final radius = (math.min(size.width, size.height) *
+            (pins.length > 35 ? 0.021 : 0.028))
+        .clamp(7.5, 14.0);
 
     if (sampleNorm != null) {
       final sc = Offset(
@@ -2136,11 +2377,11 @@ class _CountPinsPainter extends CustomPainter {
       );
       canvas.drawCircle(
         sc,
-        radius + 6,
+        radius + 4,
         Paint()
           ..color = const Color(0xFFF59E0B)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.2,
+          ..strokeWidth = 1.8,
       );
     }
 
@@ -2150,8 +2391,8 @@ class _CountPinsPainter extends CustomPainter {
       final fill = pin.isAuto ? autoColor : const Color(0xFF10B981);
 
       canvas.drawCircle(
-        center + const Offset(0, 1.5),
-        radius + 1,
+        center + const Offset(0, 1.2),
+        radius + 0.8,
         Paint()..color = Colors.black.withAlpha(140),
       );
       canvas.drawCircle(center, radius, Paint()..color = fill);
@@ -2161,7 +2402,7 @@ class _CountPinsPainter extends CustomPainter {
         Paint()
           ..color = Colors.white
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.8,
+          ..strokeWidth = 1.4,
       );
 
       final tp = TextPainter(
@@ -2169,7 +2410,7 @@ class _CountPinsPainter extends CustomPainter {
           text: '${i + 1}',
           style: TextStyle(
             color: Colors.white,
-            fontSize: radius * 0.92,
+            fontSize: radius * 0.88,
             fontWeight: FontWeight.w800,
           ),
         ),
@@ -2185,9 +2426,8 @@ class _CountPinsPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CountPinsPainter oldDelegate) {
     return oldDelegate.pins != pins ||
-        oldDelegate.boxes != boxes ||
-        oldDelegate.showBoxes != showBoxes ||
         oldDelegate.autoColor != autoColor ||
-        oldDelegate.sampleNorm != sampleNorm;
+        oldDelegate.sampleNorm != sampleNorm ||
+        oldDelegate.zoneNorm != zoneNorm;
   }
 }

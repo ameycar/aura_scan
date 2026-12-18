@@ -12,55 +12,40 @@ function jsonResponse(body, status = 200) {
   });
 }
 
-function buildPrompt({ targetDescription, sampleX, sampleY }) {
+function buildFastPointPrompt({ targetDescription, sampleX, sampleY, hasSamplePatch, massive }) {
   const clean = (targetDescription || '').trim();
-  const hasSample = typeof sampleX === 'number' && typeof sampleY === 'number';
+  const hasPoint = typeof sampleX === 'number' && typeof sampleY === 'number';
+  const densityNote = massive
+    ? 'Esta imagen puede ser un cuadrante de una pila densa. Marca CADA unidad visible aunque esté muy junta o en el borde.'
+    : 'Marca únicamente las unidades físicas reales visibles en primer plano.';
 
-  if (hasSample) {
+  let targetRule = 'Identifica el grupo principal de objetos físicos contables en primer plano.';
+  if (hasSamplePatch && clean) {
+    targetRule = `La IMAGEN 2 es una muestra ampliada del objeto a contar ("${clean}"). En la IMAGEN 1 marca TODAS las unidades físicas iguales a "${clean}" y a la muestra.`;
+  } else if (hasSamplePatch) {
+    targetRule = 'La IMAGEN 2 es una muestra ampliada del objeto de referencia. En la IMAGEN 1 marca TODAS las unidades físicas de ese MISMO tipo de objeto.';
+  } else if (hasPoint && clean) {
     const sy = Math.min(1000, Math.max(0, Math.round(sampleY * 1000)));
     const sx = Math.min(1000, Math.max(0, Math.round(sampleX * 1000)));
-    const materialHint = clean
-      ? `El usuario indicó que este objeto es: "${clean}". Usa ese nombre en "detectedLabel" y busca SOLO unidades iguales a "${clean}".`
-      : 'Identifica el objeto físico exacto bajo la mira magenta.';
-
-    return `Eres un sistema industrial de auditoría de inventario y detección de objetos.
-En la imagen hay una mira circular magenta delgada sobre UN objeto de referencia en [y=${sy}, x=${sx}] (escala 0..1000).
-${materialHint}
-
-REGLAS ESTRICTAS:
-1. Localiza TODAS las unidades físicas reales de ese MISMO objeto visibles en la imagen (incluyendo la marcada Y todas sus vecinas aunque estén pegadas, inclinadas, en mano o parcialmente tapadas).
-2. CRÍTICO: Si hay varias unidades iguales visibles (o si mencionas un número en "notes"), "detections" DEBE contener una caja box_2d separada para CADA UNA. Nunca devuelvas solo 1 caja si hay más de 1 unidad.
-3. Cada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) debe estar centrado con precisión exacta sobre la cara/boquilla/cuerpo visible real de esa pieza en la imagen completa, NUNCA en una fila artificial.
-4. IGNORA fondos, calculadoras, POS, teclas, manos, mesas, sombras, reflejos u otros objetos distintos.
-5. Nunca dupliques una misma pieza.
-6. Responde SOLO JSON válido:
-{"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
+    targetRule = `El usuario tocó el objeto "${clean}" en [y=${sy}, x=${sx}] (escala 0..1000). Marca TODAS las unidades iguales a "${clean}" visibles en la imagen (incluyendo la tocada y sus vecinas).`;
+  } else if (hasPoint) {
+    const sy = Math.min(1000, Math.max(0, Math.round(sampleY * 1000)));
+    const sx = Math.min(1000, Math.max(0, Math.round(sampleX * 1000)));
+    targetRule = `Hay un punto de referencia sobre UN objeto en [y=${sy}, x=${sx}] (escala 0..1000). Identifica ese objeto y marca TODAS las unidades iguales visibles (incluyendo la tocada).`;
+  } else if (clean) {
+    targetRule = `Cuenta exclusivamente todas las unidades físicas reales de "${clean}".`;
   }
 
-  if (clean.length > 0) {
-    return `Eres un sistema industrial de auditoría de inventario y detección de objetos.
-El usuario quiere contar exclusivamente: "${clean}".
+  return `Sistema de conteo visual de alta velocidad y precisión.
+${targetRule}
+${densityNote}
 
-REGLAS ESTRICTAS:
-1. Detecta TODAS las unidades físicas reales de "${clean}" visibles en la imagen (incluyendo piezas pegadas, inclinadas o parcialmente tapadas).
-2. Devuelve una caja ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) centrada con precisión exacta sobre cada unidad real.
-3. CRÍTICO: La cantidad de elementos en "detections" debe coincidir exactamente con el número real de unidades que describas en "notes".
-4. IGNORA fondos, calculadoras, POS, teclas, reflejos, sombras, manos u objetos diferentes.
-5. Si no ves ninguno, devuelve "detections": []. Nunca inventes unidades.
-6. Responde SOLO JSON válido:
-{"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
-  }
-
-  return `Eres un sistema industrial de auditoría de inventario y detección de objetos.
-Identifica el grupo principal de objetos físicos contables en primer plano (ej: burbujeros, caramelos, cubos, frascos, cajas, tablas, tubos, lapiceros).
-
-REGLAS ESTRICTAS:
-1. Cuenta ÚNICAMENTE las unidades físicas reales de ese objeto principal en primer plano.
-2. Devuelve una caja ajustada box_2d: [ymin, xmin, ymax, xmax] (enteros 0..1000) centrada exactamente sobre cada unidad individual.
-3. La cantidad en "detections" debe coincidir exactamente con las unidades que describas en "notes".
-4. IGNORA calculadoras, lectores POS, teclas, celulares, mesas, reflejos, sombras, paredes o ruido del fondo.
-5. Responde SOLO JSON válido:
-{"detectedLabel":"nombre corto en español","confidence":"alta|media|baja","notes":"máximo 1 frase breve","detections":[{"box_2d":[ymin,xmin,ymax,xmax]}]}`;
+REGLAS:
+1. Devuelve UN punto central [y, x] (enteros 0..1000) sobre el centro visible de CADA unidad en la IMAGEN 1.
+2. Nunca dupliques una unidad ni pongas puntos en fila artificial. Si no hay unidades, devuelve "pts": [].
+3. Ignora fondos, manos, mesas, sombras, reflejos, teclas y objetos de otro tipo.
+4. Responde SOLO JSON compacto:
+{"label":"nombre corto","conf":"alta|media|baja","pts":[[y,x]]}`;
 }
 
 function extractJsonText(text) {
@@ -79,44 +64,52 @@ function extractJsonText(text) {
   return clean;
 }
 
-function normalizeDetections(parsed) {
-  const rawDetections = Array.isArray(parsed?.detections)
-    ? parsed.detections
-    : [];
-  const rawPoints = Array.isArray(parsed?.points) ? parsed.points : [];
-  const detections = [];
+function normalizePointsOutput(parsed) {
+  const pts = [];
+  const rawPts = Array.isArray(parsed?.pts)
+    ? parsed.pts
+    : (Array.isArray(parsed?.points) ? parsed.points : []);
 
-  for (const item of rawDetections) {
-    const box = item?.box_2d;
-    if (!Array.isArray(box) || box.length !== 4) continue;
-    const vals = box.map((v) => Number(v));
-    if (vals.some((v) => Number.isNaN(v))) continue;
-    const ymin = Math.min(vals[0], vals[2]);
-    const ymax = Math.max(vals[0], vals[2]);
-    const xmin = Math.min(vals[1], vals[3]);
-    const xmax = Math.max(vals[1], vals[3]);
-    detections.push({ box_2d: [ymin, xmin, ymax, xmax] });
-  }
-
-  if (detections.length === 0 && rawPoints.length > 0) {
-    for (const pt of rawPoints) {
-      const y = Number(pt?.y);
-      const x = Number(pt?.x);
-      if (Number.isNaN(y) || Number.isNaN(x)) continue;
-      const delta = x <= 1 && y <= 1 ? 0.025 : 25;
-      detections.push({
-        box_2d: [y - delta, x - delta, y + delta, x + delta],
-      });
+  for (const item of rawPts) {
+    if (Array.isArray(item) && item.length >= 2) {
+      const y = Number(item[0]);
+      const x = Number(item[1]);
+      if (!Number.isNaN(y) && !Number.isNaN(x)) {
+        pts.push([Math.round(y), Math.round(x)]);
+      }
+    } else if (item && typeof item === 'object') {
+      const y = Number(item.y);
+      const x = Number(item.x);
+      if (!Number.isNaN(y) && !Number.isNaN(x)) {
+        pts.push([Math.round(y), Math.round(x)]);
+      }
     }
   }
 
+  if (pts.length === 0 && Array.isArray(parsed?.detections)) {
+    for (const det of parsed.detections) {
+      const b = det?.box_2d;
+      if (Array.isArray(b) && b.length === 4) {
+        const vals = b.map(Number);
+        if (!vals.some(Number.isNaN)) {
+          pts.push([
+            Math.round((vals[0] + vals[2]) * 0.5),
+            Math.round((vals[1] + vals[3]) * 0.5),
+          ]);
+        }
+      }
+    }
+  }
+
+  const label = String(parsed?.label || parsed?.detectedLabel || '').trim();
+  const rawConf = String(parsed?.conf || parsed?.confidence || 'media').trim().toLowerCase();
+  const confidence = ['alta', 'media', 'baja'].includes(rawConf) ? rawConf : 'media';
+
   return {
-    detectedLabel: String(parsed?.detectedLabel || '').trim(),
-    confidence: ['alta', 'media', 'baja'].includes(parsed?.confidence)
-      ? parsed.confidence
-      : 'media',
+    detectedLabel: label,
+    confidence,
     notes: String(parsed?.notes || '').trim(),
-    detections,
+    pts,
   };
 }
 
@@ -130,109 +123,153 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
-async function callGemini({ apiKey, models, prompt, imageBase64, timeoutMs }) {
+async function callFalMassive({ falKey, imageBase64, targetDescription, timeoutMs }) {
+  const endpoint = 'https://fal.run/fal-ai/florence-2-large/open-vocabulary-detection';
+  const resp = await fetchWithTimeout(
+    endpoint,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Key ${falKey}`,
+      },
+      body: JSON.stringify({
+        image_url: `data:image/jpeg;base64,${imageBase64}`,
+        text_input: targetDescription,
+      }),
+    },
+    timeoutMs,
+  );
+
+  if (!resp.ok) {
+    throw new Error(`Fal/florence-2: HTTP ${resp.status}`);
+  }
+
+  const data = await resp.json();
+  const bboxes = data?.results?.bboxes || [];
+  const imgW = Number(data?.image?.width || 0);
+  const imgH = Number(data?.image?.height || 0);
+  const pts = [];
+
+  for (const box of bboxes) {
+    const x = Number(box?.x);
+    const y = Number(box?.y);
+    const w = Number(box?.w);
+    const h = Number(box?.h);
+    if ([x, y, w, h].some(Number.isNaN)) continue;
+    const cx = x + w * 0.5;
+    const cy = y + h * 0.5;
+    if (imgW > 0 && imgH > 0) {
+      pts.push([Math.round((cy / imgH) * 1000), Math.round((cx / imgW) * 1000)]);
+    } else if (cx <= 1 && cy <= 1) {
+      pts.push([Math.round(cy * 1000), Math.round(cx * 1000)]);
+    }
+  }
+
+  if (pts.length === 0) {
+    throw new Error('Fal/florence-2: 0 detecciones');
+  }
+
+  return {
+    detectedLabel: targetDescription,
+    confidence: 'alta',
+    notes: 'Detector masivo GPU (Florence-2)',
+    pts,
+    engineUsed: 'Fal GPU (Florence-2)',
+  };
+}
+
+async function callGemini({ apiKey, models, prompt, imageBase64, samplePatchBase64, timeoutMs }) {
   const errors = [];
 
   for (const model of models) {
-    const generationConfig = {
-      temperature: 0.1,
-      maxOutputTokens: 1500,
+    const parts = [
+      { text: prompt },
+      { inline_data: { mime_type: 'image/jpeg', data: imageBase64 } },
+    ];
+    if (samplePatchBase64) {
+      parts.push({ inline_data: { mime_type: 'image/jpeg', data: samplePatchBase64 } });
+    }
+
+    const baseGenConfig = {
+      temperature: 0.05,
+      maxOutputTokens: 1200,
       responseMimeType: 'application/json',
       responseSchema: {
         type: 'OBJECT',
         properties: {
-          detectedLabel: { type: 'STRING' },
-          confidence: { type: 'STRING', enum: ['alta', 'media', 'baja'] },
-          notes: { type: 'STRING' },
-          detections: {
+          label: { type: 'STRING' },
+          conf: { type: 'STRING', enum: ['alta', 'media', 'baja'] },
+          pts: {
             type: 'ARRAY',
             items: {
-              type: 'OBJECT',
-              properties: {
-                box_2d: {
-                  type: 'ARRAY',
-                  items: { type: 'INTEGER' },
-                },
-              },
-              required: ['box_2d'],
+              type: 'ARRAY',
+              items: { type: 'INTEGER' },
             },
           },
         },
-        required: ['detectedLabel', 'confidence', 'detections'],
+        required: ['label', 'conf', 'pts'],
       },
     };
 
-    if (model.startsWith('gemini-2.5-flash')) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
-    const payload = {
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            {
-              inline_data: {
-                mime_type: 'image/jpeg',
-                data: imageBase64,
-              },
+    // Intenta primero con thinkingBudget: 0 para máxima velocidad; si el modelo no lo admite (400), reintenta sin él
+    for (const tryNoThinking of [true, false]) {
+      const generationConfig = { ...baseGenConfig };
+      if (tryNoThinking) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
+      try {
+        const resp = await fetchWithTimeout(
+          url,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
             },
-          ],
-        },
-      ],
-      generationConfig,
-    };
-
-    const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
-      model,
-    )}:generateContent`;
-
-    try {
-      const resp = await fetchWithTimeout(
-        url,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
+            body: JSON.stringify({ contents: [{ parts }], generationConfig }),
           },
-          body: JSON.stringify(payload),
-        },
-        timeoutMs,
-      );
+          timeoutMs,
+        );
 
-      if (!resp.ok) {
-        const errText = await resp.text();
-        let detail = `HTTP ${resp.status}`;
-        try {
-          const parsedErr = JSON.parse(errText);
-          if (parsedErr?.error?.message) {
-            detail = `HTTP ${resp.status}: ${parsedErr.error.message}`;
+        if (!resp.ok) {
+          const errText = await resp.text();
+          if (resp.status === 400 && tryNoThinking && /thinking/i.test(errText)) {
+            continue;
           }
-        } catch (_) {}
-        errors.push(`gemini/${model}: ${detail}`);
-        if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+          let detail = `HTTP ${resp.status}`;
+          try {
+            const parsedErr = JSON.parse(errText);
+            if (parsedErr?.error?.message) {
+              detail = `HTTP ${resp.status}: ${parsedErr.error.message}`;
+            }
+          } catch (_) {}
+          errors.push(`gemini/${model}: ${detail}`);
           break;
         }
-        continue;
-      }
 
-      const data = await resp.json();
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) {
-        errors.push(`gemini/${model}: respuesta vacía`);
-        continue;
+        const data = await resp.json();
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          errors.push(`gemini/${model}: respuesta vacía`);
+          break;
+        }
+        const parsed = JSON.parse(extractJsonText(rawText));
+        return {
+          ...normalizePointsOutput(parsed),
+          engineUsed: `Gemini (${model})`,
+        };
+      } catch (err) {
+        const isTimeout = err?.name === 'AbortError';
+        errors.push(`gemini/${model}: ${isTimeout ? `timeout (${timeoutMs}ms)` : String(err)}`);
+        if (isTimeout) {
+          throw new Error(errors.join(' | '));
+        }
+        break;
       }
-      const parsed = JSON.parse(extractJsonText(rawText));
-      return {
-        ...normalizeDetections(parsed),
-        engineUsed: `Gemini (${model})`,
-      };
-    } catch (err) {
-      const isTimeout = err?.name === 'AbortError';
-      const msg = isTimeout ? `timeout (${timeoutMs}ms)` : String(err);
-      errors.push(`gemini/${model}: ${msg}`);
-      if (isTimeout) break;
     }
   }
 
@@ -247,32 +284,32 @@ async function callOpenAICompatible({
   extraHeaders = {},
   prompt,
   imageBase64,
+  samplePatchBase64,
+  massive,
   timeoutMs,
 }) {
   const errors = [];
 
   for (const model of models) {
-    const payload = {
-      model,
-      temperature: 0.1,
-      max_tokens: 1500,
-      response_format: { type: 'json_object' },
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-            {
-              type: 'image_url',
-              image_url: {
-                url: `data:image/jpeg;base64,${imageBase64}`,
-                detail: 'high',
-              },
-            },
-          ],
+    const content = [
+      { type: 'text', text: prompt },
+      {
+        type: 'image_url',
+        image_url: {
+          url: `data:image/jpeg;base64,${imageBase64}`,
+          detail: massive ? 'high' : 'auto',
         },
-      ],
-    };
+      },
+    ];
+    if (samplePatchBase64) {
+      content.push({
+        type: 'image_url',
+        image_url: {
+          url: `data:image/jpeg;base64,${samplePatchBase64}`,
+          detail: 'low',
+        },
+      });
+    }
 
     try {
       const resp = await fetchWithTimeout(
@@ -284,7 +321,13 @@ async function callOpenAICompatible({
             Authorization: `Bearer ${apiKey}`,
             ...extraHeaders,
           },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            model,
+            temperature: 0.05,
+            max_tokens: 1200,
+            response_format: { type: 'json_object' },
+            messages: [{ role: 'user', content }],
+          }),
         },
         timeoutMs,
       );
@@ -308,15 +351,13 @@ async function callOpenAICompatible({
         errors.push(`${providerLabel}/${model}: respuesta vacía`);
         continue;
       }
-
       const parsed = JSON.parse(extractJsonText(rawText));
       return {
-        ...normalizeDetections(parsed),
+        ...normalizePointsOutput(parsed),
         engineUsed: `${providerLabel} (${model})`,
       };
     } catch (err) {
-      const msg =
-        err?.name === 'AbortError' ? `timeout (${timeoutMs}ms)` : String(err);
+      const msg = err?.name === 'AbortError' ? `timeout (${timeoutMs}ms)` : String(err);
       errors.push(`${providerLabel}/${model}: ${msg}`);
     }
   }
@@ -337,10 +378,7 @@ export default async (req) => {
   if (requiredToken) {
     const incomingToken = (req.headers.get('x-aura-app-token') || '').trim();
     if (incomingToken !== requiredToken) {
-      return jsonResponse(
-        { ok: false, error: 'Token de aplicación inválido.' },
-        401,
-      );
+      return jsonResponse({ ok: false, error: 'Token de aplicación inválido.' }, 401);
     }
   }
 
@@ -353,49 +391,64 @@ export default async (req) => {
 
   const imageBase64 = String(body?.imageBase64 || '').trim();
   if (!imageBase64 || imageBase64.length > 4_500_000) {
-    return jsonResponse(
-      { ok: false, error: 'Imagen vacía o excede el límite permitido.' },
-      400,
-    );
+    return jsonResponse({ ok: false, error: 'Imagen vacía o excede el límite permitido.' }, 400);
   }
 
+  const samplePatchBase64 = String(body?.samplePatchBase64 || '').trim();
   const targetDescription = String(body?.targetDescription || '').trim();
   const sampleX = typeof body?.sampleX === 'number' ? body.sampleX : undefined;
   const sampleY = typeof body?.sampleY === 'number' ? body.sampleY : undefined;
   const preferredModel = String(body?.preferredModel || '').trim();
-
-  const prompt = buildPrompt({ targetDescription, sampleX, sampleY });
+  const massive = body?.mode === 'massive';
 
   const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
   const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
   const openAiKey = (process.env.OPENAI_API_KEY || '').trim();
+  const falKey = (process.env.FAL_KEY || '').trim();
 
-  const primaryTimeoutMs = Number(process.env.PRIMARY_TIMEOUT_MS || 8500);
-  const fallbackTimeoutMs = Number(process.env.FALLBACK_TIMEOUT_MS || 9000);
+  const primaryTimeoutMs = Number(process.env.PRIMARY_TIMEOUT_MS || 7000);
+  const fallbackTimeoutMs = Number(process.env.FALLBACK_TIMEOUT_MS || 8500);
 
-  if (!geminiKey && !openRouterKey && !openAiKey) {
+  if (!geminiKey && !openRouterKey && !openAiKey && !falKey) {
     return jsonResponse(
-      {
-        ok: false,
-        error:
-          'Servidor sin claves configuradas. Agrega GEMINI_API_KEY y/o OPENROUTER_API_KEY en Netlify.',
-      },
+      { ok: false, error: 'Servidor sin claves configuradas en Netlify.' },
       500,
     );
   }
 
   const trace = [];
 
+  // 0. Detector GPU Masivo opcional (si agregas FAL_KEY en Netlify)
+  if (massive && falKey && targetDescription) {
+    try {
+      const falRes = await callFalMassive({
+        falKey,
+        imageBase64,
+        targetDescription,
+        timeoutMs: 7500,
+      });
+      return jsonResponse({ ok: true, elapsedMs: Date.now() - startMs, ...falRes }, 200);
+    } catch (err) {
+      trace.push(err.message);
+    }
+  }
+
+  const prompt = buildFastPointPrompt({
+    targetDescription,
+    sampleX,
+    sampleY,
+    hasSamplePatch: samplePatchBase64.length > 0,
+    massive,
+  });
+
   if (geminiKey) {
-    const envModels = (
-      process.env.GEMINI_MODELS || 'gemini-3.8-flash,gemini-2.5-flash'
-    )
+    const envModels = (process.env.GEMINI_MODELS || 'gemini-3.8-flash,gemini-2.5-flash')
       .split(',')
       .map((m) => m.trim())
-      .filter(Boolean);
+      .filter((m) => m && !m.includes('2.5-pro'));
     const modelList = Array.from(
       new Set([
-        ...(preferredModel && preferredModel.startsWith('gemini-')
+        ...(preferredModel && preferredModel.startsWith('gemini-') && !preferredModel.includes('2.5-pro')
           ? [preferredModel]
           : []),
         ...envModels,
@@ -408,12 +461,10 @@ export default async (req) => {
         models: modelList,
         prompt,
         imageBase64,
+        samplePatchBase64,
         timeoutMs: primaryTimeoutMs,
       });
-      return jsonResponse(
-        { ok: true, elapsedMs: Date.now() - startMs, ...result },
-        200,
-      );
+      return jsonResponse({ ok: true, elapsedMs: Date.now() - startMs, ...result }, 200);
     } catch (err) {
       trace.push(err.message);
     }
@@ -431,22 +482,21 @@ export default async (req) => {
 
     try {
       const result = await callOpenAICompatible({
-        endpoint: '[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)',
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
         apiKey: openRouterKey,
         models: orModels,
         providerLabel: 'OpenRouter',
         extraHeaders: {
-          'HTTP-Referer': '[https://aurascanoficial.netlify.app](https://aurascanoficial.netlify.app)',
+          'HTTP-Referer': 'https://aurascanoficial.netlify.app',
           'X-Title': 'AURA COUNT',
         },
         prompt,
         imageBase64,
+        samplePatchBase64,
+        massive,
         timeoutMs: fallbackTimeoutMs,
       });
-      return jsonResponse(
-        { ok: true, elapsedMs: Date.now() - startMs, ...result },
-        200,
-      );
+      return jsonResponse({ ok: true, elapsedMs: Date.now() - startMs, ...result }, 200);
     } catch (err) {
       trace.push(err.message);
     }
@@ -461,18 +511,17 @@ export default async (req) => {
 
     try {
       const result = await callOpenAICompatible({
-        endpoint: '[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)',
+        endpoint: 'https://api.openai.com/v1/chat/completions',
         apiKey: openAiKey,
         models: oaiModels,
         providerLabel: 'OpenAI',
         prompt,
         imageBase64,
+        samplePatchBase64,
+        massive,
         timeoutMs: fallbackTimeoutMs,
       });
-      return jsonResponse(
-        { ok: true, elapsedMs: Date.now() - startMs, ...result },
-        200,
-      );
+      return jsonResponse({ ok: true, elapsedMs: Date.now() - startMs, ...result }, 200);
     } catch (err) {
       trace.push(err.message);
     }
@@ -482,9 +531,7 @@ export default async (req) => {
     {
       ok: false,
       elapsedMs: Date.now() - startMs,
-      error: `Todos los motores fallaron temporalmente. Detalle: ${trace.join(
-        ' || ',
-      )}`,
+      error: `Motores no disponibles temporalmente: ${trace.join(' || ')}`,
     },
     502,
   );
