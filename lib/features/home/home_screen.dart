@@ -403,9 +403,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
                 _QuickModuleCard(
                   icon: Icons.transform_rounded,
-                  title: 'Conversor',
-                  subtitle: 'PDF, JPG y PNG',
-                  onTap: _quickImport,
+                  title: 'Conversor Pro',
+                  subtitle: 'Word, Excel, PPTX, PDF',
+                  badge: 'IA',
+                  badgeColor: colors.accent,
+                  onTap: () => context.push('/converter'),
                 ),
                 _QuickModuleCard(
                   icon: Icons.receipt_long_outlined,

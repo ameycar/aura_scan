@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../features/assistant/assistant_screen.dart';
 import '../../features/business/business_hub_screen.dart';
 import '../../features/compare/compare_screen.dart';
+import '../../features/converter/converter_screen.dart';
 import '../../features/count/count_screen.dart';
 import '../../features/documents/document_viewer_screen.dart';
 import '../../features/documents/documents_screen.dart';
@@ -179,6 +180,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/inventory',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const InventoryScreen(),
+      ),
+      GoRoute(
+        path: '/converter',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const ConverterScreen(),
       ),
       GoRoute(
         path: '/count',
