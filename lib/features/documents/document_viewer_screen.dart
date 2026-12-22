@@ -1,3 +1,5 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,6 +39,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   bool _openingEditor = false;
   bool _runningOcr = false;
   bool _runningPrivacy = false;
+  bool _savingToPhone = false;
   int _reloadToken = 0;
 
   @override
@@ -57,44 +60,68 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
     });
   }
 
-  Future<void> _shareBytes(Uint8List data, {String? customTitle}) async {
+  Future<void> _shareBytes(
+    Uint8List data, {
+    String? customTitle,
+    bool forCanva = false,
+  }) async {
     final baseTitle = customTitle ?? _doc.title;
     final safeName = baseTitle.replaceAll(RegExp(r'[^\w\-]'), '_');
     if (_doc.isPdf) {
       await Printing.sharePdf(bytes: data, filename: '$safeName.pdf');
-    } else if (_doc.isPng) {
-      await Share.shareXFiles(
-        [
-          XFile.fromData(
-            data,
-            mimeType: 'image/png',
-            name: '$safeName.png',
-          ),
-        ],
-        text: baseTitle,
-      );
     } else {
       await Share.shareXFiles(
         [
           XFile.fromData(
             data,
-            mimeType: 'image/jpeg',
-            name: '$safeName.jpg',
+            mimeType: _doc.mimeType,
+            name: '$safeName.${_doc.fileExtension}',
           ),
         ],
-        text: baseTitle,
+        text: forCanva
+            ? 'Archivo PPTX por capas generado en AURA SCAN listo para editar en Canva.'
+            : baseTitle,
       );
     }
   }
 
-  Future<void> _shareFile() async {
+  Future<void> _shareFile({bool forCanva = false}) async {
     final data = _bytes;
     if (data == null) return;
-    await _shareBytes(data);
+    await _shareBytes(data, forCanva: forCanva);
+  }
+
+  Future<void> _saveToPhone() async {
+    final data = _bytes;
+    if (data == null || _savingToPhone) return;
+    setState(() => _savingToPhone = true);
+    try {
+      final safeName = _doc.title.replaceAll(RegExp(r'[^\w\-]'), '_');
+      final fileName = '$safeName.${_doc.fileExtension}';
+      final savedPath = await FilePicker.platform.saveFile(
+        dialogTitle: 'Guardar en el teléfono',
+        fileName: fileName,
+        bytes: data,
+      );
+      if (!mounted) return;
+      if (kIsWeb || (savedPath != null && savedPath.isNotEmpty)) {
+        HapticFeedback.lightImpact();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Guardado en tu dispositivo: $fileName')),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo guardar en el teléfono: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingToPhone = false);
+    }
   }
 
   Future<void> _openTranslate() async {
-    if (_runningOcr) return;
+    if (_runningOcr || _doc.isOffice) return;
     var text = _doc.ocrText.trim();
     if (text.isEmpty && OcrEngine.supportsLocalOcr) {
       await _runOcrOnSavedDocument();
@@ -112,7 +139,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   }
 
   Future<void> _openQuickPrivacy() async {
-    if (_runningPrivacy || _openingEditor) return;
+    if (_runningPrivacy || _openingEditor || _doc.isOffice) return;
     setState(() => _runningPrivacy = true);
     try {
       final pages = await DocumentStorage.readEditablePages(_doc);
@@ -280,7 +307,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   }
 
   Future<void> _runOcrOnSavedDocument() async {
-    if (_runningOcr) return;
+    if (_runningOcr || _doc.isOffice) return;
     setState(() => _runningOcr = true);
     try {
       final pages = await DocumentStorage.readEditablePages(_doc);
@@ -497,7 +524,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   }
 
   Future<void> _openEditor() async {
-    if (_openingEditor) return;
+    if (_openingEditor || _doc.isOffice) return;
     setState(() => _openingEditor = true);
     try {
       final pages = await DocumentStorage.readEditablePages(_doc);
@@ -599,6 +626,150 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
     context.pop();
   }
 
+  Widget _buildOfficePreview(BuildContext context) {
+    final colors = context.auraColors;
+    final textTheme = Theme.of(context).textTheme;
+    final (Color badgeColor, IconData icon, String formatTitle) = _doc.isDocx
+        ? (
+            const Color(0xFF2563EB),
+            Icons.description_outlined,
+            'Documento Word Editable (.docx)',
+          )
+        : (_doc.isXlsx
+            ? (
+                const Color(0xFF10B981),
+                Icons.table_chart_outlined,
+                'Hoja de cálculo Excel (.xlsx)',
+              )
+            : (
+                const Color(0xFF8B5CF6),
+                Icons.slideshow_rounded,
+                'Presentación PowerPoint / Canva (.pptx)',
+              ));
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 420),
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: badgeColor.withAlpha(110)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  color: badgeColor.withAlpha(28),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Icon(icon, size: 38, color: badgeColor),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: badgeColor.withAlpha(24),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  _doc.format,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: badgeColor,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                _doc.title,
+                textAlign: TextAlign.center,
+                style: textTheme.titleMedium?.copyWith(fontSize: 17),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                formatTitle,
+                textAlign: TextAlign.center,
+                style: textTheme.bodyMedium?.copyWith(
+                  color: colors.textSecondary,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${_doc.formattedSize} • ${_doc.formattedDate}',
+                style: textTheme.labelMedium,
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Archivo editable archivado en tu Bóveda. Guárdalo en la memoria del teléfono o ábrelo en tu editor favorito.',
+                textAlign: TextAlign.center,
+                style: textTheme.labelMedium?.copyWith(height: 1.35),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(46),
+                  ),
+                  onPressed: _savingToPhone ? null : _saveToPhone,
+                  icon: _savingToPhone
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colors.onAccent,
+                          ),
+                        )
+                      : const Icon(Icons.download_rounded, size: 20),
+                  label: Text(
+                    _savingToPhone ? 'Guardando...' : 'Guardar en el teléfono',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(46),
+                  ),
+                  onPressed: _shareFile,
+                  icon: const Icon(Icons.ios_share_rounded, size: 19),
+                  label: const Text('Abrir / Compartir'),
+                ),
+              ),
+              if (_doc.isPptx) ...[
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF8B5CF6),
+                      side: const BorderSide(color: Color(0xFF8B5CF6)),
+                      minimumSize: const Size.fromHeight(46),
+                    ),
+                    onPressed: () => _shareFile(forCanva: true),
+                    icon: const Icon(Icons.brush_outlined, size: 19),
+                    label: const Text('Editar en Canva'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.auraColors;
@@ -623,22 +794,24 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'Traducir documento (AURA TRANSLATE)',
-            onPressed: _runningOcr ? null : _openTranslate,
-            icon: Icon(
-              Icons.translate_rounded,
-              color: colors.accent,
+          if (!_doc.isOffice) ...[
+            IconButton(
+              tooltip: 'Traducir documento (AURA TRANSLATE)',
+              onPressed: _runningOcr ? null : _openTranslate,
+              icon: Icon(
+                Icons.translate_rounded,
+                color: colors.accent,
+              ),
             ),
-          ),
-          IconButton(
-            tooltip: 'Texto OCR e Inteligencia',
-            onPressed: _runningOcr ? null : _openOcrInsightsSheet,
-            icon: Icon(
-              Icons.auto_awesome_rounded,
-              color: hasOcr ? colors.accent : colors.textSecondary,
+            IconButton(
+              tooltip: 'Texto OCR e Inteligencia',
+              onPressed: _runningOcr ? null : _openOcrInsightsSheet,
+              icon: Icon(
+                Icons.auto_awesome_rounded,
+                color: hasOcr ? colors.accent : colors.textSecondary,
+              ),
             ),
-          ),
+          ],
           IconButton(
             tooltip: 'Renombrar',
             onPressed: _renameDialog,
@@ -653,7 +826,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
       ),
       body: Column(
         children: [
-          if (!_loading && _bytes != null)
+          if (!_loading && _bytes != null && !_doc.isOffice)
             InkWell(
               onTap: _runningOcr
                   ? null
@@ -726,35 +899,39 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
                           ),
                         ),
                       )
-                    : _doc.isPdf
-                        ? PdfPreview(
-                            key: ValueKey('${_doc.id}_$_reloadToken'),
-                            build: (_) async => _bytes!,
-                            useActions: false,
-                            canChangeOrientation: false,
-                            canChangePageFormat: false,
-                            canDebug: false,
-                            allowPrinting: false,
-                            allowSharing: false,
-                            scrollViewDecoration: BoxDecoration(
-                              color: colors.background,
-                            ),
-                          )
-                        : InteractiveViewer(
-                            minScale: 0.8,
-                            maxScale: 4.0,
-                            child: Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child:
-                                    Image.memory(_bytes!, fit: BoxFit.contain),
+                    : _doc.isOffice
+                        ? _buildOfficePreview(context)
+                        : _doc.isPdf
+                            ? PdfPreview(
+                                key: ValueKey('${_doc.id}_$_reloadToken'),
+                                build: (_) async => _bytes!,
+                                useActions: false,
+                                canChangeOrientation: false,
+                                canChangePageFormat: false,
+                                canDebug: false,
+                                allowPrinting: false,
+                                allowSharing: false,
+                                scrollViewDecoration: BoxDecoration(
+                                  color: colors.background,
+                                ),
+                              )
+                            : InteractiveViewer(
+                                minScale: 0.8,
+                                maxScale: 4.0,
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(16),
+                                    child: Image.memory(
+                                      _bytes!,
+                                      fit: BoxFit.contain,
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
           ),
         ],
       ),
-      bottomNavigationBar: _bytes == null
+      bottomNavigationBar: (_bytes == null || _doc.isOffice)
           ? null
           : Container(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
@@ -769,14 +946,45 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
                 child: Row(
                   children: [
                     Tooltip(
-                      message: 'Censurar datos (AURA PRIVACY)',
+                      message: 'Guardar en el teléfono',
                       child: SizedBox(
-                        width: 48,
+                        width: 46,
                         height: 46,
                         child: OutlinedButton(
                           style: OutlinedButton.styleFrom(
                             padding: EdgeInsets.zero,
-                            minimumSize: const Size(48, 46),
+                            minimumSize: const Size(46, 46),
+                          ),
+                          onPressed: (_savingToPhone ||
+                                  _openingEditor ||
+                                  _runningPrivacy)
+                              ? null
+                              : _saveToPhone,
+                          child: _savingToPhone
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : Icon(
+                                  Icons.download_rounded,
+                                  size: 20,
+                                  color: colors.accent,
+                                ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Tooltip(
+                      message: 'Censurar datos (AURA PRIVACY)',
+                      child: SizedBox(
+                        width: 46,
+                        height: 46,
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size(46, 46),
                           ),
                           onPressed: (_openingEditor || _runningPrivacy)
                               ? null

@@ -16,7 +16,7 @@ class AuraDocument {
   final String id;
   final String title;
   final String category;
-  final String format; // 'PDF', 'JPG' o 'PNG'
+  final String format; // 'PDF', 'JPG', 'PNG', 'DOCX', 'XLSX', 'PPTX'
   final DateTime createdAt;
   final int pageCount;
   final int sizeBytes;
@@ -25,8 +25,35 @@ class AuraDocument {
   final List<String> sourcePagePaths;
   final String contentHash;
 
-  bool get isPdf => format.toUpperCase() == 'PDF';
-  bool get isPng => format.toUpperCase() == 'PNG';
+  String get _fmt => format.toUpperCase();
+
+  bool get isPdf => _fmt == 'PDF';
+  bool get isPng => _fmt == 'PNG';
+  bool get isDocx => _fmt == 'DOCX';
+  bool get isXlsx => _fmt == 'XLSX';
+  bool get isPptx => _fmt == 'PPTX';
+  bool get isOffice => isDocx || isXlsx || isPptx;
+
+  String get fileExtension => switch (_fmt) {
+        'PDF' => 'pdf',
+        'PNG' => 'png',
+        'DOCX' => 'docx',
+        'XLSX' => 'xlsx',
+        'PPTX' => 'pptx',
+        _ => 'jpg',
+      };
+
+  String get mimeType => switch (_fmt) {
+        'PDF' => 'application/pdf',
+        'PNG' => 'image/png',
+        'DOCX' =>
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'XLSX' =>
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'PPTX' =>
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        _ => 'image/jpeg',
+      };
 
   String get formattedSize {
     if (sizeBytes < 1024) return '$sizeBytes B';

@@ -14,6 +14,9 @@ class DocumentStorage {
     return switch (format.toUpperCase()) {
       'PDF' => 'pdf',
       'PNG' => 'png',
+      'DOCX' => 'docx',
+      'XLSX' => 'xlsx',
+      'PPTX' => 'pptx',
       _ => 'jpg',
     };
   }
@@ -228,6 +231,7 @@ class DocumentStorage {
   }
 
   static Future<List<Uint8List>> readEditablePages(AuraDocument doc) async {
+    if (doc.isOffice) return const [];
     if (doc.sourcePagePaths.isNotEmpty) {
       final loaded = <Uint8List>[];
       for (final path in doc.sourcePagePaths) {

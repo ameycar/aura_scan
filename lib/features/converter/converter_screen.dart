@@ -3,13 +3,23 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
+import '../documents/models/aura_document.dart';
+import '../documents/providers/documents_provider.dart';
 import '../settings/providers/preferences_provider.dart';
 import 'models/converted_document.dart';
 import 'services/aura_converter_service.dart';
+
+const String _defaultAuraCloudUrl =
+    'https://aurascanoficial.netlify.app/.netlify/functions/aura-count';
+const String _envAuraCloudUrl =
+    String.fromEnvironment('AURA_COUNT_URL', defaultValue: '');
+const String _envAuraCloudToken =
+    String.fromEnvironment('AURA_APP_TOKEN', defaultValue: '');
 
 class ConverterScreen extends ConsumerStatefulWidget {
   const ConverterScreen({super.key});
@@ -21,8 +31,168 @@ class ConverterScreen extends ConsumerStatefulWidget {
 class _ConverterScreenState extends ConsumerState<ConverterScreen> {
   final ImagePicker _picker = ImagePicker();
   bool _processing = false;
+  bool _savingToPhone = false;
+  bool _savingToVault = false;
+  bool _savedToVault = false;
   String _statusMessage = '';
   ConversionJobResult? _lastResult;
+
+  String _effectiveCloudUrl(AppPreferences prefs) {
+    final fromPrefs = prefs.auraCloudUrl.trim();
+    if (fromPrefs.isNotEmpty) return fromPrefs;
+    final fromEnv = _envAuraCloudUrl.trim();
+    if (fromEnv.isNotEmpty) return fromEnv;
+    return _defaultAuraCloudUrl;
+  }
+
+  String _effectiveCloudToken(AppPreferences prefs) {
+    final fromPrefs = prefs.auraCloudToken.trim();
+    return fromPrefs.isNotEmpty ? fromPrefs : _envAuraCloudToken.trim();
+  }
+
+  String _formatCodeFromFile(ConvertedOutputFile file) {
+    final lower = file.filename.toLowerCase();
+    if (lower.endsWith('.docx')) return 'DOCX';
+    if (lower.endsWith('.xlsx')) return 'XLSX';
+    if (lower.endsWith('.pptx')) return 'PPTX';
+    if (lower.endsWith('.pdf')) return 'PDF';
+    if (lower.endsWith('.png')) return 'PNG';
+    return 'JPG';
+  }
+
+  Future<bool> _openCloudConfigDialog() async {
+    final prefs = ref.read(preferencesProvider);
+    final cloudUrlCtrl = TextEditingController(
+      text: _effectiveCloudUrl(prefs),
+    );
+    final cloudTokenCtrl = TextEditingController(text: prefs.auraCloudToken);
+    var selectedModel = prefs.geminiVisionModel.contains('2.5-pro')
+        ? 'gemini-3.8-flash'
+        : prefs.geminiVisionModel;
+    var obscureToken = true;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setModalState) => AlertDialog(
+          title: const Text('Motor AURA Cloud'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Se comparte entre Conversor Pro y AURA COUNT. Configura tu URL y App Token una sola vez.',
+                  style: TextStyle(fontSize: 12, height: 1.35),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: cloudUrlCtrl,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'URL AURA Cloud (Netlify)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: cloudTokenCtrl,
+                  obscureText: obscureToken,
+                  decoration: InputDecoration(
+                    labelText: 'App Token (AURA_APP_TOKEN)',
+                    suffixIcon: IconButton(
+                      onPressed: () =>
+                          setModalState(() => obscureToken = !obscureToken),
+                      icon: Icon(
+                        obscureToken
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 19,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Modelo primario:',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('3.8 Flash'),
+                      selected: selectedModel == 'gemini-3.8-flash',
+                      onSelected: (_) => setModalState(
+                        () => selectedModel = 'gemini-3.8-flash',
+                      ),
+                    ),
+                    ChoiceChip(
+                      label: const Text('4 Hydrogen'),
+                      selected: selectedModel == 'gemini-4-hydrogen',
+                      onSelected: (_) => setModalState(
+                        () => selectedModel = 'gemini-4-hydrogen',
+                      ),
+                    ),
+                    ChoiceChip(
+                      label: const Text('2.5 Flash'),
+                      selected: selectedModel == 'gemini-2.5-flash',
+                      onSelected: (_) => setModalState(
+                        () => selectedModel = 'gemini-2.5-flash',
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final trimmedUrl = cloudUrlCtrl.text.trim();
+    final trimmedToken = cloudTokenCtrl.text.trim();
+    cloudUrlCtrl.dispose();
+    cloudTokenCtrl.dispose();
+
+    if (saved == true && mounted) {
+      await ref.read(preferencesProvider.notifier).setAuraCloudConfig(
+            url: trimmedUrl.isNotEmpty ? trimmedUrl : _defaultAuraCloudUrl,
+            token: trimmedToken,
+          );
+      await ref.read(preferencesProvider.notifier).setGeminiVisionConfig(
+            apiKey: '',
+            model: selectedModel,
+          );
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _handleError(Object e) async {
+    final msg = e.toString().replaceFirst('Exception: ', '');
+    if (msg.contains('401') || msg.toLowerCase().contains('token')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Token inválido. Configura tu App Token en la nube superior.'),
+        ),
+      );
+      await _openCloudConfigDialog();
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
 
   Future<List<Uint8List>?> _askImageOrPdfSource({
     required bool allowPdf,
@@ -174,8 +344,9 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       final result = await AuraConverterService.convertImagesWithAi(
         pageImages: pages,
         targetFormat: targetFormat,
-        convertUrl: AuraConverterService.deriveConvertUrl(prefs.auraCloudUrl),
-        cloudToken: prefs.auraCloudToken,
+        convertUrl:
+            AuraConverterService.deriveConvertUrl(_effectiveCloudUrl(prefs)),
+        cloudToken: _effectiveCloudToken(prefs),
         preferredModel: prefs.geminiVisionModel,
         onProgress: (msg) {
           if (mounted) setState(() => _statusMessage = msg);
@@ -186,6 +357,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       HapticFeedback.mediumImpact();
       setState(() {
         _lastResult = result;
+        _savedToVault = false;
         _processing = false;
         _statusMessage = '';
       });
@@ -195,9 +367,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
         _processing = false;
         _statusMessage = '';
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
+      await _handleError(e);
     }
   }
 
@@ -225,8 +395,9 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       final result = await AuraConverterService.convertImagesWithAi(
         pageImages: pages,
         targetFormat: 'docx',
-        convertUrl: AuraConverterService.deriveConvertUrl(prefs.auraCloudUrl),
-        cloudToken: prefs.auraCloudToken,
+        convertUrl:
+            AuraConverterService.deriveConvertUrl(_effectiveCloudUrl(prefs)),
+        cloudToken: _effectiveCloudToken(prefs),
         preferredModel: prefs.geminiVisionModel,
         onProgress: (msg) {
           if (mounted) setState(() => _statusMessage = msg);
@@ -237,6 +408,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       HapticFeedback.mediumImpact();
       setState(() {
         _lastResult = result;
+        _savedToVault = false;
         _processing = false;
         _statusMessage = '';
       });
@@ -246,9 +418,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
         _processing = false;
         _statusMessage = '';
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
+      await _handleError(e);
     }
   }
 
@@ -277,6 +447,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       HapticFeedback.mediumImpact();
       setState(() {
         _lastResult = result;
+        _savedToVault = false;
         _processing = false;
         _statusMessage = '';
       });
@@ -314,6 +485,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       HapticFeedback.mediumImpact();
       setState(() {
         _lastResult = result;
+        _savedToVault = false;
         _processing = false;
         _statusMessage = '';
       });
@@ -356,6 +528,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       HapticFeedback.mediumImpact();
       setState(() {
         _lastResult = result;
+        _savedToVault = false;
         _processing = false;
         _statusMessage = '';
       });
@@ -371,7 +544,107 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
     }
   }
 
-  Future<void> _shareResult(ConversionJobResult result, {bool forCanva = false}) async {
+  Future<void> _saveToPhone(ConversionJobResult result) async {
+    if (_savingToPhone) return;
+    setState(() => _savingToPhone = true);
+    try {
+      var savedCount = 0;
+      for (final file in result.files) {
+        final savedPath = await FilePicker.platform.saveFile(
+          dialogTitle: 'Guardar en el teléfono',
+          fileName: file.filename,
+          bytes: file.bytes,
+        );
+        if (kIsWeb || (savedPath != null && savedPath.isNotEmpty)) {
+          savedCount++;
+        } else {
+          break;
+        }
+      }
+      if (!mounted) return;
+      if (savedCount > 0) {
+        HapticFeedback.lightImpact();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              savedCount == 1
+                  ? 'Guardado en tu teléfono: ${result.primaryFile.filename}'
+                  : 'Se guardaron $savedCount archivos en tu teléfono.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo guardar en el teléfono: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingToPhone = false);
+    }
+  }
+
+  Future<void> _saveToVault(ConversionJobResult result) async {
+    if (_savingToVault || _savedToVault) return;
+    setState(() => _savingToVault = true);
+    try {
+      AuraDocument? firstSaved;
+      for (var i = 0; i < result.files.length; i++) {
+        final file = result.files[i];
+        final fmt = _formatCodeFromFile(file);
+        final docTitle = result.files.length == 1
+            ? result.title
+            : '${result.title} (Pág. ${i + 1})';
+        final saved = await ref.read(documentsProvider.notifier).saveNewDocument(
+              title: docTitle,
+              category: 'Documentos',
+              format: fmt,
+              pageCount: result.files.length == 1
+                  ? (result.blocksCount > 0 && result.isPdf
+                      ? result.blocksCount
+                      : 1)
+                  : 1,
+              fileBytes: file.bytes,
+            );
+        firstSaved ??= saved;
+      }
+
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      setState(() => _savedToVault = true);
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.files.length == 1
+                ? 'Archivado en tu Bóveda (${result.formatLabel}).'
+                : 'Se archivaron ${result.files.length} archivos en tu Bóveda.',
+          ),
+          action: firstSaved == null
+              ? null
+              : SnackBarAction(
+                  label: 'Ver',
+                  onPressed: () {
+                    if (!mounted) return;
+                    context.push('/documents/view', extra: firstSaved);
+                  },
+                ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo guardar en la Bóveda: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingToVault = false);
+    }
+  }
+
+  Future<void> _shareResult(
+    ConversionJobResult result, {
+    bool forCanva = false,
+  }) async {
     try {
       if (result.isPdf && result.files.length == 1) {
         await Printing.sharePdf(
@@ -415,16 +688,29 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
   Widget build(BuildContext context) {
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
+    final prefs = ref.watch(preferencesProvider);
+    final hasToken = _effectiveCloudToken(prefs).isNotEmpty;
     final result = _lastResult;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Conversor Pro'),
         actions: [
+          IconButton(
+            tooltip: 'Configurar AURA Cloud',
+            onPressed: _openCloudConfigDialog,
+            icon: Icon(
+              Icons.cloud_done_outlined,
+              color: hasToken ? const Color(0xFF10B981) : Colors.amber,
+            ),
+          ),
           if (result != null)
             IconButton(
               tooltip: 'Limpiar resultado',
-              onPressed: () => setState(() => _lastResult = null),
+              onPressed: () => setState(() {
+                _lastResult = null;
+                _savedToVault = false;
+              }),
               icon: const Icon(Icons.close_rounded),
             ),
         ],
@@ -440,6 +726,11 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
                   sizeLabel: _formatSize(
                     result.files.fold<int>(0, (s, f) => s + f.bytes.length),
                   ),
+                  savingToPhone: _savingToPhone,
+                  savingToVault: _savingToVault,
+                  savedToVault: _savedToVault,
+                  onSavePhone: () => _saveToPhone(result),
+                  onSaveVault: () => _saveToVault(result),
                   onShare: () => _shareResult(result),
                   onOpenCanva: result.canOpenInCanva
                       ? () => _shareResult(result, forCanva: true)
@@ -643,12 +934,22 @@ class _ResultCard extends StatelessWidget {
   const _ResultCard({
     required this.result,
     required this.sizeLabel,
+    required this.savingToPhone,
+    required this.savingToVault,
+    required this.savedToVault,
+    required this.onSavePhone,
+    required this.onSaveVault,
     required this.onShare,
     this.onOpenCanva,
   });
 
   final ConversionJobResult result;
   final String sizeLabel;
+  final bool savingToPhone;
+  final bool savingToVault;
+  final bool savedToVault;
+  final VoidCallback onSavePhone;
+  final VoidCallback onSaveVault;
   final VoidCallback onShare;
   final VoidCallback? onOpenCanva;
 
@@ -752,10 +1053,76 @@ class _ResultCard extends StatelessWidget {
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: onShare,
-                  icon: const Icon(Icons.ios_share_rounded, size: 18),
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size.fromHeight(42),
+                  ),
+                  onPressed: savingToPhone ? null : onSavePhone,
+                  icon: savingToPhone
+                      ? SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colors.onAccent,
+                          ),
+                        )
+                      : const Icon(Icons.download_rounded, size: 18),
                   label: Text(
-                    result.isPdf ? 'Abrir / Compartir PDF' : 'Guardar / Compartir',
+                    savingToPhone ? 'Guardando...' : 'En teléfono',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size.fromHeight(42),
+                    foregroundColor: savedToVault ? colors.success : null,
+                    side: savedToVault
+                        ? BorderSide(color: colors.success)
+                        : null,
+                  ),
+                  onPressed:
+                      (savingToVault || savedToVault) ? null : onSaveVault,
+                  icon: savingToVault
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          savedToVault
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.folder_special_outlined,
+                          size: 18,
+                        ),
+                  label: Text(
+                    savedToVault ? 'En Bóveda ✓' : 'En Bóveda',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size.fromHeight(40),
+                  ),
+                  onPressed: onShare,
+                  icon: const Icon(Icons.ios_share_rounded, size: 17),
+                  label: Text(
+                    result.isPdf ? 'Abrir / Compartir' : 'Compartir',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -765,8 +1132,14 @@ class _ResultCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF8B5CF6),
+                      side: const BorderSide(color: Color(0xFF8B5CF6)),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size.fromHeight(40),
+                    ),
                     onPressed: onOpenCanva,
-                    icon: const Icon(Icons.brush_outlined, size: 18),
+                    icon: const Icon(Icons.brush_outlined, size: 17),
                     label: const Text(
                       'Editar en Canva',
                       maxLines: 1,
@@ -780,7 +1153,7 @@ class _ResultCard extends StatelessWidget {
           if (result.canOpenInCanva) ...[
             const SizedBox(height: 6),
             Text(
-              'Tip Canva: al pulsar "Editar en Canva", elige Canva (o impórtalo en canva.com) para mover cada texto, logo, sello y firma por separado.',
+              'Tip Canva: pulsa "Editar en Canva" y elige la app de Canva (o impórtalo en canva.com) para mover cada texto y logo por separado.',
               style: textTheme.labelMedium?.copyWith(fontSize: 11),
             ),
           ],
