@@ -18,6 +18,7 @@ import '../settings/providers/preferences_provider.dart';
 import 'models/inventory_item.dart';
 import 'providers/inventory_provider.dart';
 import 'services/inventory_export_service.dart';
+import '../qr/live_qr_camera_screen.dart';
 import 'services/pro_barcode_scanner.dart';
 
 const List<String> _inventoryCategories = [
@@ -107,7 +108,9 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
 
     setState(() => _scanning = true);
     try {
-      final scanned = await ProBarcodeScanner.scanFromCamera();
+      final scanned = await Navigator.of(context).push<String>(
+        MaterialPageRoute(builder: (_) => const LiveQrCameraScreen()),
+      );
       if (!mounted || scanned == null) return;
       if (scanned.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(

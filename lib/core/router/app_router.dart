@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../features/assistant/assistant_screen.dart';
 import '../../features/business/business_hub_screen.dart';
 import '../../features/compare/compare_screen.dart';
@@ -26,6 +27,7 @@ import '../../features/translate/translate_screen.dart';
 import '../../shared/widgets/aura_scaffold_shell.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+const String _lastRoutePrefsKey = 'aura_last_active_route_v1';
 
 class _LostCameraRecoveryWrapper extends StatefulWidget {
   const _LostCameraRecoveryWrapper({required this.child});
@@ -50,9 +52,14 @@ class _LostCameraRecoveryWrapperState extends State<_LostCameraRecoveryWrapper> 
     if (kIsWeb || _checkedOnBoot) return;
     _checkedOnBoot = true;
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final lastRoute = prefs.getString(_lastRoutePrefsKey) ?? '';
       final picker = ImagePicker();
       final lost = await picker.retrieveLostData();
       if (!mounted || lost.isEmpty || lost.file == null) return;
+
+      if (lastRoute != '/count') return;
+
       final bytes = await lost.file!.readAsBytes();
       if (!mounted || bytes.isEmpty) return;
 
@@ -68,7 +75,7 @@ class _LostCameraRecoveryWrapperState extends State<_LostCameraRecoveryWrapper> 
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
-  return GoRouter(
+  final router = GoRouter(
     navigatorKey: _rootNavigatorKey,
     initialLocation: '/home',
     routes: [
@@ -208,4 +215,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+
+  router.routerDelegate.addListener(() async {
+    try {
+      final loc = router.routerDelegate.currentConfiguration.uri.path;
+      if (loc.isNotEmpty) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_lastRoutePrefsKey, loc);
+      }
+    } catch (_) {}
+  });
+
+  return router;
 });

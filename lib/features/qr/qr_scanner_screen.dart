@@ -17,6 +17,7 @@ import '../documents/providers/documents_provider.dart';
 import '../inventory/models/inventory_item.dart';
 import '../inventory/providers/inventory_provider.dart';
 import '../inventory/services/pro_barcode_scanner.dart';
+import 'live_qr_camera_screen.dart';
 
 enum _QrPayloadKind {
   link,
@@ -312,7 +313,9 @@ class _QrScannerScreenState extends ConsumerState<QrScannerScreen> {
     setState(() => _scanning = true);
     try {
       final value = fromCamera
-          ? await ProBarcodeScanner.scanFromCamera()
+          ? await Navigator.of(context).push<String>(
+              MaterialPageRoute(builder: (_) => const LiveQrCameraScreen()),
+            )
           : await ProBarcodeScanner.scanFromGallery();
       if (!mounted || value == null) return;
       if (value.isEmpty) {
