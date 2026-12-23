@@ -26,7 +26,15 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Compilar Flutter Web
-        run: flutter build web --release
+        env:
+          AURA_CLOUD_URL: ${{ secrets.AURA_CLOUD_URL }}
+          AURA_CLOUD_TOKEN: ${{ secrets.AURA_CLOUD_TOKEN }}
+          AURA_PRIVACY_URL: ${{ secrets.AURA_PRIVACY_URL }}
+        run: |
+          flutter build web --release \
+            --dart-define=AURA_CLOUD_URL="$AURA_CLOUD_URL" \
+            --dart-define=AURA_CLOUD_TOKEN="$AURA_CLOUD_TOKEN" \
+            --dart-define=AURA_PRIVACY_URL="$AURA_PRIVACY_URL"
 
       - name: Publicar en Netlify
         env:

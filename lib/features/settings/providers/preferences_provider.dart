@@ -1,6 +1,14 @@
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/config/aura_cloud_defaults.dart';
 import '../../../core/theme/app_theme.dart';
+
+String _todayQuotaKey() {
+  final now = DateTime.now();
+  final m = now.month.toString().padLeft(2, '0');
+  final d = now.day.toString().padLeft(2, '0');
+  return '${now.year}-$m-$d';
+}
 
 class AppPreferences {
   const AppPreferences({
@@ -15,10 +23,15 @@ class AppPreferences {
     this.businessName = '',
     this.businessTaxId = '',
     this.geminiApiKey = '',
-    this.geminiVisionModel = 'gemini-3.8-flash',
+    this.geminiVisionModel = 'gemini-2.5-flash',
     this.auraCloudUrl = '',
     this.auraCloudToken = '',
+    this.onboardingCompleted = false,
+    this.aiQuotaDate = '',
+    this.aiQuotaUsed = 0,
   });
+
+  static const int dailyFreeAiLimit = 5;
 
   final String currency; // PEN, USD, EUR
   final bool cloudSyncEnabled;
@@ -34,11 +47,24 @@ class AppPreferences {
   final String geminiVisionModel;
   final String auraCloudUrl;
   final String auraCloudToken;
+  final bool onboardingCompleted;
+  final String aiQuotaDate;
+  final int aiQuotaUsed;
 
   bool get isVaultLockEnabled => vaultPin != null && vaultPin!.length == 4;
   bool get hasGeminiApiKey => geminiApiKey.trim().isNotEmpty;
   bool get hasAuraCloudServer => auraCloudUrl.trim().isNotEmpty;
   bool get hasAnyVisionBackend => hasAuraCloudServer || hasGeminiApiKey;
+
+  int get todayAiUsed => aiQuotaDate == _todayQuotaKey() ? aiQuotaUsed : 0;
+
+  int get remainingFreeAiUses {
+    if (isAuraPlusUnlocked) return 999;
+    final left = dailyFreeAiLimit - todayAiUsed;
+    return left < 0 ? 0 : left;
+  }
+
+  bool get canUseCloudAi => isAuraPlusUnlocked || remainingFreeAiUses > 0;
 
   String get currencySymbol => switch (currency) {
         'USD' => r'US$',
@@ -82,6 +108,9 @@ class AppPreferences {
     String? geminiVisionModel,
     String? auraCloudUrl,
     String? auraCloudToken,
+    bool? onboardingCompleted,
+    String? aiQuotaDate,
+    int? aiQuotaUsed,
   }) {
     return AppPreferences(
       currency: currency ?? this.currency,
@@ -98,6 +127,9 @@ class AppPreferences {
       geminiVisionModel: geminiVisionModel ?? this.geminiVisionModel,
       auraCloudUrl: auraCloudUrl ?? this.auraCloudUrl,
       auraCloudToken: auraCloudToken ?? this.auraCloudToken,
+      onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
+      aiQuotaDate: aiQuotaDate ?? this.aiQuotaDate,
+      aiQuotaUsed: aiQuotaUsed ?? this.aiQuotaUsed,
     );
   }
 
@@ -117,11 +149,21 @@ class AppPreferences {
       'geminiVisionModel': geminiVisionModel,
       'auraCloudUrl': auraCloudUrl,
       'auraCloudToken': auraCloudToken,
+      'onboardingCompleted': onboardingCompleted,
+      'aiQuotaDate': aiQuotaDate,
+      'aiQuotaUsed': aiQuotaUsed,
     };
   }
 
   factory AppPreferences.fromJson(Map<String, dynamic> json) {
     final model = (json['geminiVisionModel'] as String?)?.trim() ?? '';
+    final savedUrl = (json['auraCloudUrl'] as String?)?.trim() ?? '';
+    final savedToken = (json['auraCloudToken'] as String?)?.trim() ?? '';
+    final effectiveUrl =
+        savedUrl.isNotEmpty ? savedUrl : AuraCloudDefaults.url.trim();
+    final effectiveToken =
+        savedToken.isNotEmpty ? savedToken : AuraCloudDefaults.token.trim();
+
     return AppPreferences(
       currency: json['currency'] as String? ?? 'PEN',
       cloudSyncEnabled: json['cloudSyncEnabled'] as bool? ?? false,
@@ -134,9 +176,12 @@ class AppPreferences {
       businessName: json['businessName'] as String? ?? '',
       businessTaxId: json['businessTaxId'] as String? ?? '',
       geminiApiKey: json['geminiApiKey'] as String? ?? '',
-      geminiVisionModel: model.isNotEmpty ? model : 'gemini-3.8-flash',
-      auraCloudUrl: json['auraCloudUrl'] as String? ?? '',
-      auraCloudToken: json['auraCloudToken'] as String? ?? '',
+      geminiVisionModel: model.isNotEmpty ? model : 'gemini-2.5-flash',
+      auraCloudUrl: effectiveUrl,
+      auraCloudToken: effectiveToken,
+      onboardingCompleted: json['onboardingCompleted'] as bool? ?? false,
+      aiQuotaDate: json['aiQuotaDate'] as String? ?? '',
+      aiQuotaUsed: (json['aiQuotaUsed'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -148,11 +193,21 @@ class PreferencesController extends Notifier<AppPreferences> {
   AppPreferences build() {
     final prefs = ref.watch(sharedPreferencesProvider);
     final raw = prefs.getString(_storageKey);
-    if (raw == null || raw.isEmpty) return const AppPreferences();
+    if (raw == null || raw.isEmpty) {
+      return AppPreferences(
+        auraCloudUrl: AuraCloudDefaults.url.trim(),
+        auraCloudToken: AuraCloudDefaults.token.trim(),
+        onlineAiEnabled: AuraCloudDefaults.isConfigured,
+      );
+    }
     try {
       return AppPreferences.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     } catch (_) {
-      return const AppPreferences();
+      return AppPreferences(
+        auraCloudUrl: AuraCloudDefaults.url.trim(),
+        auraCloudToken: AuraCloudDefaults.token.trim(),
+        onlineAiEnabled: AuraCloudDefaults.isConfigured,
+      );
     }
   }
 
@@ -238,12 +293,34 @@ class PreferencesController extends Notifier<AppPreferences> {
     final cleanedToken = token.trim();
     await _save(
       state.copyWith(
-        auraCloudUrl: cleanedUrl,
-        auraCloudToken: cleanedToken,
+        auraCloudUrl:
+            cleanedUrl.isNotEmpty ? cleanedUrl : AuraCloudDefaults.url.trim(),
+        auraCloudToken: cleanedToken.isNotEmpty
+            ? cleanedToken
+            : AuraCloudDefaults.token.trim(),
         onlineAiEnabled:
             cleanedUrl.isNotEmpty ? true : state.onlineAiEnabled,
       ),
     );
+  }
+
+  Future<void> markOnboardingCompleted() async {
+    if (state.onboardingCompleted) return;
+    await _save(state.copyWith(onboardingCompleted: true));
+  }
+
+  Future<bool> consumeCloudAiQuota() async {
+    if (state.isAuraPlusUnlocked) return true;
+    final today = _todayQuotaKey();
+    final used = state.aiQuotaDate == today ? state.aiQuotaUsed : 0;
+    if (used >= AppPreferences.dailyFreeAiLimit) return false;
+    await _save(
+      state.copyWith(
+        aiQuotaDate: today,
+        aiQuotaUsed: used + 1,
+      ),
+    );
+    return true;
   }
 }
 

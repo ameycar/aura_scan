@@ -16,11 +16,13 @@ import '../../features/extract/extract_screen.dart';
 import '../../features/finance/finance_screen.dart';
 import '../../features/home/home_screen.dart';
 import '../../features/inventory/inventory_screen.dart';
+import '../../features/onboarding/onboarding_screen.dart';
 import '../../features/qr/qr_scanner_screen.dart';
 import '../../features/radar/radar_screen.dart';
 import '../../features/scanner/scan_review_screen.dart';
 import '../../features/scanner/scanner_screen.dart';
 import '../../features/security/vault_lock_gate.dart';
+import '../../features/settings/providers/preferences_provider.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/signature/signature_studio_screen.dart';
 import '../../features/translate/translate_screen.dart';
@@ -75,9 +77,10 @@ class _LostCameraRecoveryWrapperState extends State<_LostCameraRecoveryWrapper> 
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
+  final onboardingDone = ref.read(preferencesProvider).onboardingCompleted;
   final router = GoRouter(
     navigatorKey: _rootNavigatorKey,
-    initialLocation: '/home',
+    initialLocation: onboardingDone ? '/home' : '/onboarding',
     routes: [
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
@@ -193,6 +196,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/converter',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const ConverterScreen(),
+      ),
+      GoRoute(
+        path: '/onboarding',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const OnboardingScreen(),
       ),
       GoRoute(
         path: '/qr',

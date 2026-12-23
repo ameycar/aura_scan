@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../core/config/aura_cloud_defaults.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import 'package:go_router/go_router.dart';
@@ -1027,13 +1029,55 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
                 const Divider(),
                 ListTile(
+                  leading: Icon(
+                    Icons.workspace_premium_rounded,
+                    color: prefs.isAuraPlusUnlocked
+                        ? AppColors.goldAccent
+                        : colors.accent,
+                  ),
+                  title: Text(
+                    prefs.isAuraPlusUnlocked
+                        ? 'Plan AURA PLUS (Ilimitado)'
+                        : 'Cuota IA diaria (Plan Gratis)',
+                  ),
+                  subtitle: Text(
+                    prefs.isAuraPlusUnlocked
+                        ? 'IA en la nube sin límite diario y tema Executive Gold'
+                        : '${prefs.todayAiUsed} de ${AppPreferences.dailyFreeAiLimit} usos IA hoy • Funciones locales ilimitadas',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _selectExecutiveGold,
+                ),
+                const Divider(),
+                ListTile(
                   leading: Icon(Icons.shield_outlined, color: colors.success),
                   title: const Text('Política de privacidad y permisos'),
                   subtitle: const Text(
-                    'Procesamiento local transparente y control total de tus datos',
+                    'Procesamiento local transparente y enlace público Play Store',
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: _showPrivacyPolicy,
+                  onTap: () async {
+                    final url = AuraCloudDefaults.resolvedPrivacyUrl;
+                    if (url.isNotEmpty) {
+                      final uri = Uri.tryParse(url);
+                      if (uri != null &&
+                          await launchUrl(
+                            uri,
+                            mode: LaunchMode.externalApplication,
+                          )) {
+                        return;
+                      }
+                    }
+                    if (mounted) _showPrivacyPolicy();
+                  },
+                ),
+                const Divider(),
+                ListTile(
+                  leading: Icon(Icons.slideshow_rounded, color: colors.accent),
+                  title: const Text('Ver guía de bienvenida'),
+                  subtitle: const Text('Repasar funciones principales de AURA SCAN'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push('/onboarding'),
                 ),
               ],
             ),

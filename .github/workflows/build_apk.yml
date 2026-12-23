@@ -1,4 +1,4 @@
-name: Build AURA SCAN APK
+name: Build AURA SCAN APK & AAB
 
 on:
   push:
@@ -47,13 +47,32 @@ jobs:
           fi
 
       - name: Compilar APK Release
+        env:
+          AURA_CLOUD_URL: ${{ secrets.AURA_CLOUD_URL }}
+          AURA_CLOUD_TOKEN: ${{ secrets.AURA_CLOUD_TOKEN }}
+          AURA_PRIVACY_URL: ${{ secrets.AURA_PRIVACY_URL }}
         run: |
           for i in 1 2 3; do
-            flutter build apk --release && break
-            echo "Intento $i fallo (posible limite 429 de Maven Central). Reintentando en 20s..."
+            flutter build apk --release \
+              --dart-define=AURA_CLOUD_URL="$AURA_CLOUD_URL" \
+              --dart-define=AURA_CLOUD_TOKEN="$AURA_CLOUD_TOKEN" \
+              --dart-define=AURA_PRIVACY_URL="$AURA_PRIVACY_URL" && break
+            echo "Intento $i fallo. Reintentando en 20s..."
             sleep 20
           done
           test -f build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Compilar App Bundle (.aab) para Google Play
+        env:
+          AURA_CLOUD_URL: ${{ secrets.AURA_CLOUD_URL }}
+          AURA_CLOUD_TOKEN: ${{ secrets.AURA_CLOUD_TOKEN }}
+          AURA_PRIVACY_URL: ${{ secrets.AURA_PRIVACY_URL }}
+        run: |
+          flutter build appbundle --release \
+            --dart-define=AURA_CLOUD_URL="$AURA_CLOUD_URL" \
+            --dart-define=AURA_CLOUD_TOKEN="$AURA_CLOUD_TOKEN" \
+            --dart-define=AURA_PRIVACY_URL="$AURA_PRIVACY_URL"
+          cp build/app/outputs/bundle/release/app-release.aab build/app/outputs/bundle/release/AURA_SCAN_PLAYSTORE.aab
 
       - name: Renombrar instalador a AURA_SCAN.apk
         run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/AURA_SCAN.apk
@@ -63,3 +82,9 @@ jobs:
         with:
           name: AURA_SCAN_APK
           path: build/app/outputs/flutter-apk/AURA_SCAN.apk
+
+      - name: Subir AURA_SCAN_PLAYSTORE.aab
+        uses: actions/upload-artifact@v4
+        with:
+          name: AURA_SCAN_AAB_PLAYSTORE
+          path: build/app/outputs/bundle/release/AURA_SCAN_PLAYSTORE.aab

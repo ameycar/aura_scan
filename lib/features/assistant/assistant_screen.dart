@@ -10,6 +10,7 @@ import '../finance/providers/finance_provider.dart';
 import '../inventory/providers/inventory_provider.dart';
 import '../radar/providers/radar_provider.dart';
 import '../settings/providers/preferences_provider.dart';
+import '../settings/widgets/aura_quota_guard.dart';
 import 'services/aura_assistant_engine.dart';
 
 class AssistantScreen extends ConsumerStatefulWidget {
@@ -195,7 +196,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     _scrollToBottom();
 
     try {
-      final reply = await AuraAssistantEngine.answerSmart(
+      final localOnly = AuraAssistantEngine.answerLocal(
         query: clean,
         documents: docs,
         transactions: txs,
@@ -205,6 +206,31 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         countHistoryTotal: countTotal,
         preferences: prefs,
       );
+
+      var effectivePrefs = prefs;
+      if (localOnly == null && prefs.onlineAiEnabled && prefs.hasAnyVisionBackend) {
+        final allowed = await checkAndConsumeCloudAiQuota(
+          context,
+          ref,
+          featureName: 'AURA AI Híbrido',
+        );
+        if (!mounted) return;
+        if (!allowed) {
+          effectivePrefs = prefs.copyWith(onlineAiEnabled: false);
+        }
+      }
+
+      final reply = localOnly ??
+          await AuraAssistantEngine.answerSmart(
+            query: clean,
+            documents: docs,
+            transactions: txs,
+            inventoryItems: inv,
+            kardexMovements: kardex,
+            radarAlerts: alerts,
+            countHistoryTotal: countTotal,
+            preferences: effectivePrefs,
+          );
       if (!mounted) return;
       setState(() {
         _messages.add(reply);
