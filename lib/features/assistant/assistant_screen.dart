@@ -4,9 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import '../../core/theme/app_theme.dart';
+import '../count/providers/count_history_provider.dart';
 import '../documents/providers/documents_provider.dart';
 import '../finance/providers/finance_provider.dart';
-import '../radar/models/radar_alert.dart';
+import '../inventory/providers/inventory_provider.dart';
 import '../radar/providers/radar_provider.dart';
 import '../settings/providers/preferences_provider.dart';
 import 'services/aura_assistant_engine.dart';
@@ -27,6 +28,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   bool _speechReady = false;
   bool _isListening = false;
   bool _voiceSubmitted = false;
+  bool _thinking = false;
   String? _spanishLocaleId;
 
   @override
@@ -37,7 +39,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         isUser: false,
         timestamp: DateTime.now(),
         text:
-            'Hola, soy AURA AI local. Puedo consultar tus documentos indexados con OCR, tus movimientos financieros y tus alertas de AURA RADAR sin enviar ningún dato fuera de tu dispositivo.\n\nEscribe o toca el micrófono de AURA VOICE para dictarme tu consulta.',
+            'Hola, soy AURA AI conectado a tus datos reales: Inventario Pro, Kardex, Finanzas, AURA RADAR y tu Bóveda OCR.\n\nPregúntame qué falta reponer, cuánto vendiste hoy, qué está por vencer o dicta tu consulta con AURA VOICE.',
       ),
     ];
   }
@@ -150,84 +152,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     }
   }
 
-  AssistantMessage? _tryAnswerRadarQuery(String query) {
-    final lower = query.toLowerCase();
-    final isRadarQuery = lower.contains('vence') ||
-        lower.contains('vencim') ||
-        lower.contains('radar') ||
-        lower.contains('caduc') ||
-        lower.contains('renov') ||
-        lower.contains('recordatorio') ||
-        lower.contains('alerta');
-    if (!isRadarQuery) return null;
-
-    final alerts =
-        ref.read(radarProvider).where((a) => !a.isCompleted).toList();
-    if (alerts.isEmpty) {
-      return AssistantMessage(
-        isUser: false,
-        timestamp: DateTime.now(),
-        text:
-            'No tienes vencimientos activos en AURA RADAR. Al escanear un recibo, contrato o DNI puedes activar el recordatorio local desde la pantalla Revisar.',
-      );
-    }
-
-    final urgent =
-        alerts.where((a) => a.urgency == RadarUrgency.urgent).length;
-    final upcoming =
-        alerts.where((a) => a.urgency == RadarUrgency.upcoming).length;
-
-    final buffer = StringBuffer();
-    buffer.writeln(
-      'Resumen de AURA RADAR (${alerts.length} activos • $urgent urgentes, $upcoming próximos):',
-    );
-    buffer.writeln();
-    for (final a in alerts.take(5)) {
-      buffer.writeln(
-        '• ${a.title} (${a.category}) — ${a.formattedDueDate} (${a.statusLabel})',
-      );
-    }
-
-    return AssistantMessage(
-      isUser: false,
-      timestamp: DateTime.now(),
-      text: buffer.toString().trim(),
-    );
-  }
-
-  void _sendPrompt(String text) {
-    final clean = text.trim();
-    if (clean.isEmpty) return;
-
-    if (_isListening) {
-      _speech.stop();
-      _isListening = false;
-    }
-
-    final docs = ref.read(documentsProvider);
-    final txs = ref.read(financeProvider);
-    final prefs = ref.read(preferencesProvider);
-
-    final userMsg = AssistantMessage(
-      isUser: true,
-      text: clean,
-      timestamp: DateTime.now(),
-    );
-
-    final reply = _tryAnswerRadarQuery(clean) ??
-        AuraAssistantEngine.answer(
-          query: clean,
-          documents: docs,
-          transactions: txs,
-          currencySymbol: prefs.currencySymbol,
-        );
-
-    setState(() {
-      _messages.add(userMsg);
-      _messages.add(reply);
-    });
-    _inputController.clear();
-
+  void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
@@ -239,14 +164,65 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     });
   }
 
+  Future<void> _sendPrompt(String text) async {
+    final clean = text.trim();
+    if (clean.isEmpty || _thinking) return;
+
+    if (_isListening) {
+      await _speech.stop();
+      _isListening = false;
+    }
+
+    final docs = ref.read(documentsProvider);
+    final txs = ref.read(financeProvider);
+    final inv = ref.read(inventoryProvider);
+    final kardex = ref.read(kardexProvider);
+    final alerts = ref.read(radarProvider);
+    final countTotal = ref.read(countHistoryProvider).length;
+    final prefs = ref.read(preferencesProvider);
+
+    final userMsg = AssistantMessage(
+      isUser: true,
+      text: clean,
+      timestamp: DateTime.now(),
+    );
+
+    setState(() {
+      _messages.add(userMsg);
+      _thinking = true;
+    });
+    _inputController.clear();
+    _scrollToBottom();
+
+    try {
+      final reply = await AuraAssistantEngine.answerSmart(
+        query: clean,
+        documents: docs,
+        transactions: txs,
+        inventoryItems: inv,
+        kardexMovements: kardex,
+        radarAlerts: alerts,
+        countHistoryTotal: countTotal,
+        preferences: prefs,
+      );
+      if (!mounted) return;
+      setState(() {
+        _messages.add(reply);
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _thinking = false);
+        _scrollToBottom();
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
-    final quickPrompts = [
-      '¿Qué vence pronto?',
-      ...AuraAssistantEngine.quickPrompts,
-    ];
+    final prefs = ref.watch(preferencesProvider);
+    final isHybrid = prefs.onlineAiEnabled && prefs.hasAnyVisionBackend;
 
     return Scaffold(
       appBar: AppBar(
@@ -271,10 +247,16 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.shield_outlined, size: 13, color: colors.success),
+                    Icon(
+                      isHybrid
+                          ? Icons.cloud_sync_outlined
+                          : Icons.shield_outlined,
+                      size: 13,
+                      color: isHybrid ? colors.accent : colors.success,
+                    ),
                     const SizedBox(width: 4),
                     Text(
-                      'Offline',
+                      isHybrid ? 'Híbrido' : 'Offline',
                       style: textTheme.labelMedium?.copyWith(
                         color: colors.textPrimary,
                       ),
@@ -293,10 +275,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               scrollDirection: Axis.horizontal,
-              itemCount: quickPrompts.length,
+              itemCount: AuraAssistantEngine.quickPrompts.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
-                final prompt = quickPrompts[index];
+                final prompt = AuraAssistantEngine.quickPrompts[index];
                 return ActionChip(
                   label: Text(prompt),
                   backgroundColor: colors.surface,
@@ -315,16 +297,51 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
             child: ListView.separated(
               controller: _scrollController,
               padding: const EdgeInsets.all(16),
-              itemCount: _messages.length,
+              itemCount: _messages.length + (_thinking ? 1 : 0),
               separatorBuilder: (_, __) => const SizedBox(height: 12),
               itemBuilder: (context, index) {
+                if (_thinking && index == _messages.length) {
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: colors.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.accent,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Analizando tus datos...',
+                            style: textTheme.labelMedium,
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
                 final msg = _messages[index];
                 return Align(
                   alignment:
                       msg.isUser ? Alignment.centerRight : Alignment.centerLeft,
                   child: Container(
                     constraints: BoxConstraints(
-                      maxWidth: MediaQuery.of(context).size.width * 0.84,
+                      maxWidth: MediaQuery.of(context).size.width * 0.86,
                     ),
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
@@ -337,6 +354,29 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (msg.fromCloud && !msg.isUser)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 12,
+                                  color: colors.accent,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'AURA Cloud IA',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.accent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         Text(
                           msg.text,
                           style: textTheme.bodyMedium?.copyWith(
@@ -346,6 +386,39 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                             height: 1.4,
                           ),
                         ),
+                        if (msg.actions.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: msg.actions.map((act) {
+                              return OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                ),
+                                onPressed: () {
+                                  if (act.isGoRoute) {
+                                    context.go(act.route);
+                                  } else {
+                                    context.push(act.route);
+                                  }
+                                },
+                                icon: const Icon(
+                                  Icons.arrow_outward_rounded,
+                                  size: 14,
+                                ),
+                                label: Text(
+                                  act.label,
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ],
                         if (msg.sources.isNotEmpty) ...[
                           const SizedBox(height: 10),
                           Wrap(
@@ -488,7 +561,9 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                         padding: EdgeInsets.zero,
                         minimumSize: const Size(46, 46),
                       ),
-                      onPressed: () => _sendPrompt(_inputController.text),
+                      onPressed: _thinking
+                          ? null
+                          : () => _sendPrompt(_inputController.text),
                       child: const Icon(Icons.send_rounded, size: 20),
                     ),
                   ),
