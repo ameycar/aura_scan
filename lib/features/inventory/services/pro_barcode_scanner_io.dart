@@ -1,20 +1,24 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart';
 import 'package:image_picker/image_picker.dart';
 
 class ProBarcodeScanner {
-  static bool get isSupported => true;
+  static bool get isSupported =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
-  static Future<String?> scanFromCamera() async {
+  static Future<String?> _scan(ImageSource source) async {
+    if (!isSupported) return null;
     final picked = await ImagePicker().pickImage(
-      source: ImageSource.camera,
-      imageQuality: 88,
-      maxWidth: 1600,
-      maxHeight: 1600,
+      source: source,
+      imageQuality: 90,
+      maxWidth: 1800,
+      maxHeight: 1800,
     );
     if (picked == null) return null;
 
     final inputImage = InputImage.fromFilePath(picked.path);
-    final scanner = BarcodeScanner();
+    final scanner = BarcodeScanner(formats: [BarcodeFormat.all]);
     try {
       final codes = await scanner.processImage(inputImage);
       for (final code in codes) {
@@ -26,4 +30,8 @@ class ProBarcodeScanner {
       await scanner.close();
     }
   }
+
+  static Future<String?> scanFromCamera() => _scan(ImageSource.camera);
+
+  static Future<String?> scanFromGallery() => _scan(ImageSource.gallery);
 }

@@ -42,6 +42,19 @@ class CountHistoryNotifier extends StateNotifier<List<CountRecord>> {
     return record;
   }
 
+  Future<int> restoreRecords(List<CountRecord> incoming) async {
+    final existingIds = state.map((r) => r.id).toSet();
+    final toAdd = incoming.where((r) => !existingIds.contains(r.id)).toList();
+    if (toAdd.isEmpty) return 0;
+    final next = [...toAdd, ...state]
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final trimmed =
+        next.length > _maxRecords ? next.sublist(0, _maxRecords) : next;
+    state = trimmed;
+    await _persist(trimmed);
+    return toAdd.length;
+  }
+
   Future<void> deleteRecord(String id) async {
     final next = state.where((r) => r.id != id).toList();
     state = next;

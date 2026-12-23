@@ -14,6 +14,7 @@ import '../intelligence/services/ocr_engine.dart';
 import '../privacy/privacy_redaction_screen.dart';
 import '../scanner/scan_review_screen.dart';
 import '../scanner/services/document_processor.dart';
+import '../signature/signature_stamp_screen.dart';
 import '../translate/translate_screen.dart';
 import 'data/document_storage.dart';
 import 'models/aura_document.dart';
@@ -39,6 +40,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   bool _openingEditor = false;
   bool _runningOcr = false;
   bool _runningPrivacy = false;
+  bool _runningSignature = false;
   bool _savingToPhone = false;
   int _reloadToken = 0;
 
@@ -136,6 +138,165 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
         documentTitle: _doc.title,
       ),
     );
+  }
+
+  Future<void> _openSignatureStamp() async {
+    if (_runningSignature || _openingEditor || _doc.isOffice) return;
+    setState(() => _runningSignature = true);
+    try {
+      final pages = await DocumentStorage.readEditablePages(_doc);
+      if (!mounted) return;
+      if (pages.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudieron cargar páginas para firmar.'),
+          ),
+        );
+        return;
+      }
+
+      var targetIndex = 0;
+      if (pages.length > 1) {
+        final chosen = await showModalBottomSheet<int>(
+          context: context,
+          backgroundColor: context.auraColors.surface,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+          ),
+          builder: (modalContext) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 12),
+                Text(
+                  '¿Qué página deseas firmar o sellar?',
+                  style: Theme.of(modalContext).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                for (var i = 0; i < pages.length; i++)
+                  ListTile(
+                    leading: const Icon(Icons.description_outlined),
+                    title: Text('Página ${i + 1} de ${pages.length}'),
+                    onTap: () => Navigator.pop(modalContext, i),
+                  ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        );
+        if (chosen == null || !mounted) return;
+        targetIndex = chosen;
+      }
+
+      final signedBytes = await Navigator.of(context).push<Uint8List>(
+        MaterialPageRoute(
+          builder: (_) => SignatureStampScreen(pageBytes: pages[targetIndex]),
+        ),
+      );
+      if (signedBytes == null || !mounted) return;
+
+      final action = await showModalBottomSheet<String>(
+        context: context,
+        backgroundColor: context.auraColors.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        ),
+        builder: (modalContext) {
+          final colors = modalContext.auraColors;
+          final textTheme = Theme.of(modalContext).textTheme;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.draw_rounded, color: colors.accent),
+                      const SizedBox(width: 8),
+                      Text('Documento firmado', style: textTheme.titleMedium),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Elige si quieres compartir solo una copia firmada o guardar la firma directamente en este archivo.',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: colors.textSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: () => Navigator.pop(modalContext, 'share_copy'),
+                    icon: const Icon(Icons.share_outlined, size: 19),
+                    label: const Text('Compartir copia firmada'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.pop(modalContext, 'save'),
+                    icon: const Icon(Icons.save_outlined, size: 19),
+                    label: const Text('Guardar firma en este documento'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+
+      if (action == null || !mounted) return;
+
+      final updatedPages = List<Uint8List>.from(pages);
+      updatedPages[targetIndex] = signedBytes;
+
+      final format = _doc.isPdf
+          ? ExportFormat.pdf
+          : (_doc.isPng ? ExportFormat.png : ExportFormat.jpg);
+      final rebuiltBytes = await DocumentProcessor.buildExportBytes(
+        processedPages: updatedPages,
+        format: format,
+        compression: CompressionPreset.standard,
+      );
+
+      if (action == 'share_copy') {
+        await _shareBytes(
+          rebuiltBytes,
+          customTitle: '${_doc.title}_firmado',
+        );
+        return;
+      }
+
+      final updatedDoc = await ref
+          .read(documentsProvider.notifier)
+          .updateExistingDocument(
+            existing: _doc,
+            title: _doc.title,
+            category: _doc.category,
+            format: _doc.format,
+            pageCount: _doc.isPdf ? updatedPages.length : 1,
+            fileBytes: rebuiltBytes,
+            sourcePages: updatedPages,
+            ocrText: _doc.ocrText,
+          );
+
+      if (!mounted) return;
+      setState(() => _doc = updatedDoc);
+      await _loadFile();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Firma / sello guardado en el documento.'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo firmar el documento: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _runningSignature = false);
+    }
   }
 
   Future<void> _openQuickPrivacy() async {
@@ -795,6 +956,16 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
         ),
         actions: [
           if (!_doc.isOffice) ...[
+            IconButton(
+              tooltip: 'Firmar / Sellar documento',
+              onPressed: (_runningSignature || _openingEditor)
+                  ? null
+                  : _openSignatureStamp,
+              icon: Icon(
+                Icons.draw_rounded,
+                color: colors.accent,
+              ),
+            ),
             IconButton(
               tooltip: 'Traducir documento (AURA TRANSLATE)',
               onPressed: _runningOcr ? null : _openTranslate,

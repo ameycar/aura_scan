@@ -718,4 +718,218 @@ class InventoryExportService {
 
     return doc.save();
   }
+
+  /// Nota de Venta o Cotización comercial en PDF lista para WhatsApp o impresión
+  static Future<Uint8List> buildSalesNotePdf({
+    required bool isQuote,
+    required String clientName,
+    required String businessName,
+    required String businessTaxId,
+    required List<({InventoryItem item, int qty, double unitPrice})> lines,
+    required String notes,
+    required String Function(double) formatAmount,
+  }) async {
+    final doc = pw.Document(
+      title: isQuote ? 'Cotización AURA' : 'Nota de Venta AURA',
+      creator: 'AURA SCAN',
+    );
+    final now = DateTime.now();
+    final docNum =
+        '${isQuote ? 'COT' : 'NV'}-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
+    final dateStr =
+        '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}';
+    final total = lines.fold<double>(0.0, (s, l) => s + (l.qty * l.unitPrice));
+
+    final tableRows = <pw.TableRow>[
+      pw.TableRow(
+        decoration: const pw.BoxDecoration(color: PdfColors.blue900),
+        children: [
+          for (final h in ['Cant.', 'Descripción', 'P. Unit.', 'Subtotal'])
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(7),
+              child: pw.Text(
+                h,
+                style: pw.TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfColors.white,
+                ),
+              ),
+            ),
+        ],
+      ),
+    ];
+
+    for (var i = 0; i < lines.length; i++) {
+      final l = lines[i];
+      final sub = l.qty * l.unitPrice;
+      tableRows.add(
+        pw.TableRow(
+          decoration: i.isOdd
+              ? const pw.BoxDecoration(color: PdfColors.grey100)
+              : null,
+          children: [
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(6),
+              child: pw.Text(
+                _pdfSafe('${l.qty} ${l.item.unit}'),
+                style: const pw.TextStyle(fontSize: 9.5),
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(6),
+              child: pw.Text(
+                _pdfSafe(
+                  l.item.code.isNotEmpty
+                      ? '${l.item.name} (${l.item.code})'
+                      : l.item.name,
+                ),
+                style: const pw.TextStyle(fontSize: 9.5),
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(6),
+              child: pw.Text(
+                _pdfSafe(formatAmount(l.unitPrice)),
+                style: const pw.TextStyle(fontSize: 9.5),
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(6),
+              child: pw.Text(
+                _pdfSafe(formatAmount(sub)),
+                style: pw.TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(32),
+        build: (_) => [
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    _pdfSafe(
+                      businessName.trim().isNotEmpty
+                          ? businessName.trim()
+                          : 'AURA BUSINESS',
+                    ),
+                    style: pw.TextStyle(
+                      fontSize: 16,
+                      fontWeight: pw.FontWeight.bold,
+                      color: PdfColors.blue900,
+                    ),
+                  ),
+                  if (businessTaxId.trim().isNotEmpty)
+                    pw.Text(
+                      _pdfSafe('RUC / ID: ${businessTaxId.trim()}'),
+                      style: const pw.TextStyle(
+                        fontSize: 9.5,
+                        color: PdfColors.grey700,
+                      ),
+                    ),
+                ],
+              ),
+              pw.Container(
+                padding: const pw.EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(color: PdfColors.blue800, width: 1),
+                  borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+                ),
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    pw.Text(
+                      isQuote ? 'COTIZACION' : 'NOTA DE VENTA',
+                      style: pw.TextStyle(
+                        fontSize: 12,
+                        fontWeight: pw.FontWeight.bold,
+                        color: PdfColors.blue900,
+                      ),
+                    ),
+                    pw.Text(docNum, style: const pw.TextStyle(fontSize: 9)),
+                    pw.Text('Fecha: $dateStr', style: const pw.TextStyle(fontSize: 9)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 14),
+          pw.Container(
+            width: double.infinity,
+            padding: const pw.EdgeInsets.all(10),
+            decoration: const pw.BoxDecoration(
+              color: PdfColors.grey100,
+              borderRadius: pw.BorderRadius.all(pw.Radius.circular(6)),
+            ),
+            child: pw.Text(
+              _pdfSafe(
+                'Cliente: ${clientName.trim().isNotEmpty ? clientName.trim() : 'Cliente General'}',
+              ),
+              style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+            ),
+          ),
+          pw.SizedBox(height: 14),
+          pw.Table(
+            border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.6),
+            columnWidths: const {
+              0: pw.FlexColumnWidth(1.2),
+              1: pw.FlexColumnWidth(3.4),
+              2: pw.FlexColumnWidth(1.5),
+              3: pw.FlexColumnWidth(1.6),
+            },
+            children: tableRows,
+          ),
+          pw.SizedBox(height: 14),
+          pw.Align(
+            alignment: pw.Alignment.centerRight,
+            child: pw.Container(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              decoration: const pw.BoxDecoration(
+                color: PdfColors.blue50,
+                borderRadius: pw.BorderRadius.all(pw.Radius.circular(6)),
+              ),
+              child: pw.Text(
+                _pdfSafe('TOTAL: ${formatAmount(total)}'),
+                style: pw.TextStyle(
+                  fontSize: 14,
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfColors.blue900,
+                ),
+              ),
+            ),
+          ),
+          if (notes.trim().isNotEmpty) ...[
+            pw.SizedBox(height: 14),
+            pw.Text(
+              _pdfSafe('Observaciones: ${notes.trim()}'),
+              style: const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey700),
+            ),
+          ],
+          pw.SizedBox(height: 22),
+          pw.Text(
+            'Generado con AURA SCAN',
+            style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey500),
+          ),
+        ],
+      ),
+    );
+    return doc.save();
+  }
 }

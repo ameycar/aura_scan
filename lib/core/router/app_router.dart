@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,11 +15,13 @@ import '../../features/extract/extract_screen.dart';
 import '../../features/finance/finance_screen.dart';
 import '../../features/home/home_screen.dart';
 import '../../features/inventory/inventory_screen.dart';
+import '../../features/qr/qr_scanner_screen.dart';
 import '../../features/radar/radar_screen.dart';
 import '../../features/scanner/scan_review_screen.dart';
 import '../../features/scanner/scanner_screen.dart';
 import '../../features/security/vault_lock_gate.dart';
 import '../../features/settings/settings_screen.dart';
+import '../../features/signature/signature_studio_screen.dart';
 import '../../features/translate/translate_screen.dart';
 import '../../shared/widgets/aura_scaffold_shell.dart';
 
@@ -185,6 +186,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/converter',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const ConverterScreen(),
+      ),
+      GoRoute(
+        path: '/qr',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const QrScannerScreen(),
+      ),
+      GoRoute(
+        path: '/signatures',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const SignatureStudioScreen(),
       ),
       GoRoute(
         path: '/count',

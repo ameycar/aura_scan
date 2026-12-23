@@ -10,6 +10,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
+import '../documents/providers/documents_provider.dart';
+import '../finance/models/finance_transaction.dart';
+import '../finance/providers/finance_provider.dart';
 import '../radar/providers/radar_provider.dart';
 import '../settings/providers/preferences_provider.dart';
 import 'models/inventory_item.dart';
@@ -643,81 +646,122 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
   }
 
   Future<void> _openMovementDialog(InventoryItem item) async {
+    final prefs = ref.read(preferencesProvider);
     final qtyCtrl = TextEditingController(text: '1');
     final noteCtrl = TextEditingController();
     var selectedType = MovementType.purchase;
+    var sendToFinance = true;
+
+    double calcMoney(MovementType type, int qty) {
+      if (type == MovementType.sale) return qty * item.unitPrice;
+      if (type == MovementType.purchase) {
+        final unit = item.costPrice > 0 ? item.costPrice : item.unitPrice;
+        return qty * unit;
+      }
+      return 0.0;
+    }
 
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: Text('Movimiento: ${item.name}'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Stock actual: ${item.quantity} ${item.unit}',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    ChoiceChip(
-                      label: const Text('+ Entrada / Compra'),
-                      selected: selectedType == MovementType.purchase,
-                      onSelected: (_) =>
-                          setModalState(() => selectedType = MovementType.purchase),
+        builder: (ctx, setModalState) {
+          final qty = int.tryParse(qtyCtrl.text.trim()) ?? 0;
+          final money = calcMoney(selectedType, qty);
+          final canSyncFinance =
+              selectedType != MovementType.loss && money > 0;
+          return AlertDialog(
+            title: Text('Movimiento: ${item.name}'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Stock actual: ${item.quantity} ${item.unit}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('+ Entrada / Compra'),
+                        selected: selectedType == MovementType.purchase,
+                        onSelected: (_) => setModalState(
+                          () => selectedType = MovementType.purchase,
+                        ),
+                      ),
+                      ChoiceChip(
+                        label: const Text('- Salida / Venta'),
+                        selected: selectedType == MovementType.sale,
+                        onSelected: (_) =>
+                            setModalState(() => selectedType = MovementType.sale),
+                      ),
+                      ChoiceChip(
+                        label: const Text('- Merma / Daño'),
+                        selected: selectedType == MovementType.loss,
+                        onSelected: (_) =>
+                            setModalState(() => selectedType = MovementType.loss),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: qtyCtrl,
+                    autofocus: true,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setModalState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Cantidad (${item.unit})',
                     ),
-                    ChoiceChip(
-                      label: const Text('- Salida / Venta'),
-                      selected: selectedType == MovementType.sale,
-                      onSelected: (_) =>
-                          setModalState(() => selectedType = MovementType.sale),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: noteCtrl,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(
+                      labelText: 'Motivo / Comprobante (opcional)',
+                      hintText: 'Ej: Factura F001-204, Venta mostrador',
                     ),
-                    ChoiceChip(
-                      label: const Text('- Merma / Daño'),
-                      selected: selectedType == MovementType.loss,
-                      onSelected: (_) =>
-                          setModalState(() => selectedType = MovementType.loss),
+                  ),
+                  if (canSyncFinance) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: sendToFinance,
+                      onChanged: (v) => setModalState(() => sendToFinance = v),
+                      title: Text(
+                        selectedType == MovementType.sale
+                            ? 'Registrar Ingreso en Finanzas'
+                            : 'Registrar Gasto en Finanzas',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        prefs.formatAmount(money),
+                        style: const TextStyle(fontSize: 12),
+                      ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: qtyCtrl,
-                  autofocus: true,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: 'Cantidad (${item.unit})',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: noteCtrl,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(
-                    labelText: 'Motivo / Comprobante (opcional)',
-                    hintText: 'Ej: Factura F001-204, Venta mostrador',
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogCtx, false),
-              child: const Text('Cancelar'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(dialogCtx, true),
-              child: const Text('Registrar en Kardex'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx, false),
+                child: const Text('Cancelar'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(dialogCtx, true),
+                child: const Text('Registrar en Kardex'),
+              ),
+            ],
+          );
+        },
       ),
     );
 
@@ -736,14 +780,322 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
           type: selectedType,
           note: note,
         );
+
+    final money = calcMoney(selectedType, amount);
+    var syncedFinance = false;
+    if (sendToFinance && selectedType != MovementType.loss && money > 0) {
+      await ref.read(financeProvider.notifier).addTransaction(
+            title: selectedType == MovementType.sale
+                ? 'Venta: ${item.name} (x$amount)'
+                : 'Compra: ${item.name} (x$amount)',
+            amount: money,
+            type: selectedType == MovementType.sale
+                ? TransactionType.income
+                : TransactionType.expense,
+            category: selectedType == MovementType.sale ? 'Ventas' : 'Inventario',
+            currency: prefs.currency,
+            vendor: item.supplier,
+            notes: note.isNotEmpty ? note : 'Desde AURA INVENTORY Pro',
+          );
+      syncedFinance = true;
+    }
+
     if (!mounted) return;
     HapticFeedback.lightImpact();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          '${selectedType.label} (${delta > 0 ? '+$delta' : '$delta'} ${item.unit}) registrada en Kardex.',
+          syncedFinance
+              ? '${selectedType.label} registrada en Kardex y Finanzas (${prefs.formatAmount(money)}).'
+              : '${selectedType.label} (${delta > 0 ? '+$delta' : '$delta'} ${item.unit}) registrada en Kardex.',
         ),
       ),
+    );
+  }
+
+  Future<void> _openSalesNoteDialog() async {
+    final items = ref.read(inventoryProvider);
+    final prefs = ref.read(preferencesProvider);
+    if (items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Agrega productos al inventario primero.'),
+        ),
+      );
+      return;
+    }
+
+    final clientCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    var isQuote = false;
+    var applySaleEffects = true;
+    var saveToVault = true;
+    final selectedMap = <String, int>{};
+
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: context.auraColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final colors = ctx.auraColors;
+          var total = 0.0;
+          for (final entry in selectedMap.entries) {
+            final found = items.where((e) => e.id == entry.key);
+            if (found.isNotEmpty) {
+              total += found.first.unitPrice * entry.value;
+            }
+          }
+
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                16,
+                18,
+                MediaQuery.of(ctx).viewInsets.bottom + 16,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.receipt_long_rounded, color: colors.accent),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Nota de Venta / Cotización PDF',
+                            style: Theme.of(ctx).textTheme.titleMedium,
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(sheetCtx, false),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Nota de Venta'),
+                          selected: !isQuote,
+                          onSelected: (_) =>
+                              setModalState(() => isQuote = false),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Cotización'),
+                          selected: isQuote,
+                          onSelected: (_) =>
+                              setModalState(() => isQuote = true),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: clientCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Cliente (opcional)',
+                        hintText: 'Ej: Juan Pérez / Empresa SAC',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Selecciona productos y cantidades:',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 6),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: items.length,
+                        itemBuilder: (_, idx) {
+                          final it = items[idx];
+                          final q = selectedMap[it.id] ?? 0;
+                          return ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              it.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              '${prefs.formatAmount(it.unitPrice)} • Stock: ${it.quantity} ${it.unit}',
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.remove_circle_outline, size: 20),
+                                  onPressed: q <= 0
+                                      ? null
+                                      : () => setModalState(() {
+                                            if (q <= 1) {
+                                              selectedMap.remove(it.id);
+                                            } else {
+                                              selectedMap[it.id] = q - 1;
+                                            }
+                                          }),
+                                ),
+                                Text(
+                                  '$q',
+                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                                IconButton(
+                                  icon: Icon(Icons.add_circle_outline, size: 20, color: colors.accent),
+                                  onPressed: () => setModalState(() {
+                                    selectedMap[it.id] = q + 1;
+                                  }),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: notesCtrl,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: const InputDecoration(
+                        labelText: 'Observaciones / Condiciones (opcional)',
+                      ),
+                    ),
+                    if (!isQuote)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        value: applySaleEffects,
+                        onChanged: (v) =>
+                            setModalState(() => applySaleEffects = v),
+                        title: const Text(
+                          'Descontar stock (Kardex) y sumar a Finanzas',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: saveToVault,
+                      onChanged: (v) => setModalState(() => saveToVault = v),
+                      title: const Text(
+                        'Archivar copia del PDF en mi Bóveda',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                        ),
+                        onPressed: selectedMap.isEmpty
+                            ? null
+                            : () => Navigator.pop(sheetCtx, true),
+                        icon: const Icon(Icons.picture_as_pdf_rounded),
+                        label: Text(
+                          'Generar PDF • ${prefs.formatAmount(total)}',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    final client = clientCtrl.text.trim();
+    final notes = notesCtrl.text.trim();
+    clientCtrl.dispose();
+    notesCtrl.dispose();
+
+    if (ok != true || selectedMap.isEmpty || !mounted) return;
+
+    final lines = <({InventoryItem item, int qty, double unitPrice})>[];
+    for (final entry in selectedMap.entries) {
+      final found = items.where((e) => e.id == entry.key);
+      if (found.isNotEmpty) {
+        lines.add((
+          item: found.first,
+          qty: entry.value,
+          unitPrice: found.first.unitPrice,
+        ));
+      }
+    }
+    if (lines.isEmpty) return;
+
+    final total = lines.fold<double>(0.0, (s, l) => s + (l.qty * l.unitPrice));
+    final pdfBytes = await InventoryExportService.buildSalesNotePdf(
+      isQuote: isQuote,
+      clientName: client,
+      businessName: prefs.businessName,
+      businessTaxId: prefs.businessTaxId,
+      lines: lines,
+      notes: notes,
+      formatAmount: prefs.formatAmount,
+    );
+
+    final now = DateTime.now();
+    final stamp =
+        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
+    final docTitle =
+        '${isQuote ? 'Cotizacion' : 'Nota_Venta'}_${client.isNotEmpty ? client.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_') : stamp}';
+
+    if (!isQuote && applySaleEffects) {
+      for (final l in lines) {
+        await ref.read(inventoryProvider.notifier).adjustQuantity(
+              l.item.id,
+              -l.qty,
+              type: MovementType.sale,
+              note: client.isNotEmpty
+                  ? 'Nota de venta - $client'
+                  : 'Nota de venta PDF',
+            );
+      }
+      if (total > 0) {
+        await ref.read(financeProvider.notifier).addTransaction(
+              title: client.isNotEmpty
+                  ? 'Nota de Venta - $client'
+                  : 'Nota de Venta (${lines.length} ítems)',
+              amount: total,
+              type: TransactionType.income,
+              category: 'Ventas',
+              currency: prefs.currency,
+              vendor: client,
+              notes: 'Generado desde AURA INVENTORY Pro',
+            );
+      }
+    }
+
+    if (saveToVault) {
+      await ref.read(documentsProvider.notifier).saveNewDocument(
+            title: docTitle,
+            category: isQuote ? 'Documentos' : 'Facturas',
+            format: 'PDF',
+            pageCount: 1,
+            fileBytes: pdfBytes,
+          );
+    }
+
+    if (!mounted) return;
+    await _exportFile(
+      bytes: pdfBytes,
+      filename: '$docTitle.pdf',
+      mimeType: 'application/pdf',
+      isPdf: true,
     );
   }
 
@@ -1449,8 +1801,18 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.download_rounded),
-            onSelected: (val) => _runExportAction(val),
+            onSelected: (val) {
+              if (val == 'sales_note') {
+                _openSalesNoteDialog();
+              } else {
+                _runExportAction(val);
+              }
+            },
             itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'sales_note',
+                child: Text('Crear Nota de Venta / Cotización PDF'),
+              ),
               PopupMenuItem(
                 value: 'excel',
                 child: Text('Exportar Excel Pro (Stock + Kardex)'),

@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
+import 'package:go_router/go_router.dart';
+import '../count/providers/count_history_provider.dart';
+import '../inventory/providers/inventory_provider.dart';
+import '../signature/providers/signature_provider.dart';
 import '../documents/providers/documents_provider.dart';
 import '../finance/providers/finance_provider.dart';
 import '../security/biometric_service.dart';
@@ -539,13 +543,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (_busyBackup) return;
     final docs = ref.read(documentsProvider);
     final txs = ref.read(financeProvider);
+    final inv = ref.read(inventoryProvider);
+    final kardex = ref.read(kardexProvider);
+    final counts = ref.read(countHistoryProvider);
+    final sig = ref.read(signatureProvider);
     final prefs = ref.read(preferencesProvider);
 
-    if (docs.isEmpty && txs.isEmpty) {
+    if (docs.isEmpty && txs.isEmpty && inv.isEmpty && counts.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'No tienes documentos ni movimientos para respaldar todavía.',
+            'No tienes documentos, finanzas ni inventario para respaldar todavía.',
           ),
         ),
       );
@@ -558,13 +566,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         documents: docs,
         transactions: txs,
         preferences: prefs,
+        inventoryItems: inv,
+        kardexMovements: kardex,
+        countRecords: counts,
+        signatureAssets: sig,
       );
       await ref.read(preferencesProvider.notifier).markBackupCompleted();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Respaldo listo. Guárdalo en tu Google Drive personal o en un lugar seguro.',
+            'Respaldo integral listo (Bóveda, Finanzas, Inventario, Kardex, AURA COUNT y Firma).',
           ),
         ),
       );
@@ -591,18 +603,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final addedTxs = await ref
           .read(financeProvider.notifier)
           .restoreTransactions(parsed.transactions);
+      final addedInv = await ref
+          .read(inventoryProvider.notifier)
+          .restoreItems(parsed.inventoryItems);
+      final addedKardex = await ref
+          .read(kardexProvider.notifier)
+          .restoreMovements(parsed.kardexMovements);
+      final addedCounts = await ref
+          .read(countHistoryProvider.notifier)
+          .restoreRecords(parsed.countRecords);
+      await ref.read(signatureProvider.notifier).restoreAssets(
+            signatureBase64: parsed.signatureBase64,
+            stampBase64: parsed.stampBase64,
+          );
 
       if (parsed.currency != null) {
         await ref
             .read(preferencesProvider.notifier)
             .setCurrency(parsed.currency!);
       }
+      if ((parsed.businessName ?? '').isNotEmpty ||
+          (parsed.businessTaxId ?? '').isNotEmpty) {
+        await ref.read(preferencesProvider.notifier).setBusinessProfile(
+              name: parsed.businessName ?? '',
+              taxId: parsed.businessTaxId ?? '',
+            );
+      }
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Restauración completada: +$addedDocs documentos y +$addedTxs movimientos.',
+            'Restaurado: +$addedDocs docs, +$addedTxs fin., +$addedInv inv., +$addedKardex kardex y +$addedCounts conteos.',
           ),
         ),
       );
@@ -668,6 +700,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final prefs = ref.watch(preferencesProvider);
     final docs = ref.watch(documentsProvider);
     final txs = ref.watch(financeProvider);
+    final inv = ref.watch(inventoryProvider);
+    final sigAssets = ref.watch(signatureProvider);
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
 
@@ -935,8 +969,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   title: const Text('Exportar respaldo completo'),
                   subtitle: Text(
                     prefs.formattedLastBackup != null
-                        ? 'Último: ${prefs.formattedLastBackup} • ${docs.length} docs, ${txs.length} mov.'
-                        : '${docs.length} docs (${formatTotalStorage(docs)}) y ${txs.length} mov. hacia Google Drive o Archivo',
+                        ? 'Último: ${prefs.formattedLastBackup} • ${docs.length} docs, ${txs.length} fin., ${inv.length} inv.'
+                        : '${docs.length} docs, ${txs.length} fin. y ${inv.length} ítems de inventario (.aurabackup)',
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: _busyBackup ? null : _exportBackup,
@@ -972,6 +1006,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             child: Column(
               children: [
+                ListTile(
+                  leading: Icon(Icons.draw_rounded, color: colors.accent),
+                  title: const Text('Mi Firma y Sello (PDF)'),
+                  subtitle: Text(
+                    sigAssets.hasSignature || sigAssets.hasStamp
+                        ? '${sigAssets.hasSignature ? 'Firma lista' : 'Sin firma'} • ${sigAssets.hasStamp ? 'Sello listo' : 'Sin sello'}'
+                        : 'Dibuja o recorta tu firma y sello con fondo transparente',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push('/signatures'),
+                ),
+                const Divider(),
                 ListTile(
                   leading: Icon(Icons.public_rounded, color: colors.accent),
                   title: const Text('Idioma y moneda'),

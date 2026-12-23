@@ -38,6 +38,19 @@ class KardexNotifier extends StateNotifier<List<InventoryMovement>> {
     await _persist(trimmed);
   }
 
+  Future<int> restoreMovements(List<InventoryMovement> incoming) async {
+    final existingIds = state.map((m) => m.id).toSet();
+    final toAdd = incoming.where((m) => !existingIds.contains(m.id)).toList();
+    if (toAdd.isEmpty) return 0;
+    final next = [...toAdd, ...state]
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final trimmed =
+        next.length > _maxEntries ? next.sublist(0, _maxEntries) : next;
+    state = trimmed;
+    await _persist(trimmed);
+    return toAdd.length;
+  }
+
   Future<void> clearHistory() async {
     state = const [];
     await _persist(const []);
@@ -289,6 +302,17 @@ class InventoryNotifier extends StateNotifier<List<InventoryItem>> {
           ),
         );
     return delta;
+  }
+
+  Future<int> restoreItems(List<InventoryItem> incoming) async {
+    final existingIds = state.map((i) => i.id).toSet();
+    final toAdd = incoming.where((i) => !existingIds.contains(i.id)).toList();
+    if (toAdd.isEmpty) return 0;
+    final next = [...toAdd, ...state]
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    state = next;
+    await _persist(next);
+    return toAdd.length;
   }
 
   Future<void> deleteItem(String id) async {
