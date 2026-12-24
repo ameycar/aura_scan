@@ -13,6 +13,7 @@ import '../documents/providers/documents_provider.dart';
 import '../settings/providers/preferences_provider.dart';
 import 'models/converted_document.dart';
 import 'services/aura_converter_service.dart';
+import 'services/comic_to_pdf_service.dart';
 
 const String _defaultAuraCloudUrl =
     'https://aurascanoficial.netlify.app/.netlify/functions/aura-count';
@@ -36,6 +37,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
   bool _savedToVault = false;
   String _statusMessage = '';
   ConversionJobResult? _lastResult;
+  ComicPdfResult? _lastComicResult;
 
   String _effectiveCloudUrl(AppPreferences prefs) {
     final fromPrefs = prefs.auraCloudUrl.trim();
@@ -357,6 +359,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       HapticFeedback.mediumImpact();
       setState(() {
         _lastResult = result;
+        _lastComicResult = null;
         _savedToVault = false;
         _processing = false;
         _statusMessage = '';
@@ -408,6 +411,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       HapticFeedback.mediumImpact();
       setState(() {
         _lastResult = result;
+        _lastComicResult = null;
         _savedToVault = false;
         _processing = false;
         _statusMessage = '';
@@ -447,6 +451,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       HapticFeedback.mediumImpact();
       setState(() {
         _lastResult = result;
+        _lastComicResult = null;
         _savedToVault = false;
         _processing = false;
         _statusMessage = '';
@@ -485,6 +490,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       HapticFeedback.mediumImpact();
       setState(() {
         _lastResult = result;
+        _lastComicResult = null;
         _savedToVault = false;
         _processing = false;
         _statusMessage = '';
@@ -498,6 +504,230 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('No se pudo crear el PDF: $e')),
       );
+    }
+  }
+
+  Future<void> _runComicToPdf() async {
+    if (_processing) return;
+    var selectedMode = ComicPageSizeMode.original;
+    Uint8List? customCoverBytes;
+    String coverName = '';
+
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: context.auraColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final colors = ctx.auraColors;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.menu_book_rounded, color: colors.accent),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Manga / Cómic → PDF sin pérdida',
+                        style: Theme.of(ctx).textTheme.titleMedium,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Incrusta las imágenes originales sin recomprimir. Ideal para imprimir y encuadernar.',
+                    style: Theme.of(ctx).textTheme.labelMedium,
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Tamaño de página:',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Original (0 % pérdida)'),
+                        selected: selectedMode == ComicPageSizeMode.original,
+                        onSelected: (_) => setModalState(
+                          () => selectedMode = ComicPageSizeMode.original,
+                        ),
+                      ),
+                      ChoiceChip(
+                        label: const Text('A5 (Manga)'),
+                        selected: selectedMode == ComicPageSizeMode.a5,
+                        onSelected: (_) => setModalState(
+                          () => selectedMode = ComicPageSizeMode.a5,
+                        ),
+                      ),
+                      ChoiceChip(
+                        label: const Text('A4'),
+                        selected: selectedMode == ComicPageSizeMode.a4,
+                        onSelected: (_) => setModalState(
+                          () => selectedMode = ComicPageSizeMode.a4,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await _picker.pickImage(
+                        source: ImageSource.gallery,
+                      );
+                      if (picked == null) return;
+                      final bytes = await picked.readAsBytes();
+                      setModalState(() {
+                        customCoverBytes = bytes;
+                        coverName = picked.name;
+                      });
+                    },
+                    icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                    label: Text(
+                      coverName.isEmpty
+                          ? 'Añadir portada personalizada (opcional)'
+                          : 'Portada: $coverName',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(46),
+                      ),
+                      onPressed: () => Navigator.pop(sheetCtx, true),
+                      icon: const Icon(Icons.folder_open_rounded, size: 19),
+                      label: const Text('Elegir archivo .cbz / .zip / .cbr'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final res = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['cbz', 'zip', 'cbr'],
+        withData: true,
+      );
+      final file = res?.files.first;
+      if (file == null || file.bytes == null || file.bytes!.isEmpty) return;
+
+      setState(() {
+        _processing = true;
+        _statusMessage = 'Abriendo ${file.name}...';
+      });
+
+      final comicResult = await ComicToPdfService.convertArchiveToPdf(
+        archiveBytes: file.bytes!,
+        originalName: file.name,
+        pageMode: selectedMode,
+        customCoverBytes: customCoverBytes,
+        onProgress: (msg) {
+          if (mounted) setState(() => _statusMessage = msg);
+        },
+      );
+
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _lastComicResult = comicResult;
+        _lastResult = null;
+        _savedToVault = false;
+        _processing = false;
+        _statusMessage = '';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _processing = false;
+        _statusMessage = '';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 6),
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
+    }
+  }
+
+  Future<void> _saveComicToPhone(ComicPdfResult result) async {
+    if (_savingToPhone) return;
+    setState(() => _savingToPhone = true);
+    try {
+      final savedPath = await FilePicker.platform.saveFile(
+        dialogTitle: 'Guardar PDF en el teléfono',
+        fileName: result.filename,
+        bytes: result.bytes,
+      );
+      if (!mounted) return;
+      if (kIsWeb || (savedPath != null && savedPath.isNotEmpty)) {
+        HapticFeedback.lightImpact();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Guardado: ${result.filename}')),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo guardar: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingToPhone = false);
+    }
+  }
+
+  Future<void> _saveComicToVault(ComicPdfResult result) async {
+    if (_savingToVault || _savedToVault) return;
+    setState(() => _savingToVault = true);
+    try {
+      final saved = await ref.read(documentsProvider.notifier).saveNewDocument(
+            title: result.title,
+            category: 'Documentos',
+            format: 'PDF',
+            pageCount: result.pageCount,
+            fileBytes: result.bytes,
+          );
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      setState(() => _savedToVault = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Manga PDF archivado en tu Bóveda (${result.pageCount} pág.).'),
+          action: SnackBarAction(
+            label: 'Ver',
+            onPressed: () {
+              if (!mounted) return;
+              context.push('/documents/view', extra: saved);
+            },
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo guardar en la Bóveda: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingToVault = false);
     }
   }
 
@@ -528,6 +758,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
       HapticFeedback.mediumImpact();
       setState(() {
         _lastResult = result;
+        _lastComicResult = null;
         _savedToVault = false;
         _processing = false;
         _statusMessage = '';
@@ -691,6 +922,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
     final prefs = ref.watch(preferencesProvider);
     final hasToken = _effectiveCloudToken(prefs).isNotEmpty;
     final result = _lastResult;
+    final comicResult = _lastComicResult;
 
     return Scaffold(
       appBar: AppBar(
@@ -704,11 +936,12 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
               color: hasToken ? const Color(0xFF10B981) : Colors.amber,
             ),
           ),
-          if (result != null)
+          if (result != null || comicResult != null)
             IconButton(
               tooltip: 'Limpiar resultado',
               onPressed: () => setState(() {
                 _lastResult = null;
+                _lastComicResult = null;
                 _savedToVault = false;
               }),
               icon: const Icon(Icons.close_rounded),
@@ -720,6 +953,23 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
           ListView(
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 30),
             children: [
+              if (comicResult != null) ...[
+                _ComicResultCard(
+                  result: comicResult,
+                  sizeLabel: _formatSize(comicResult.bytes.length),
+                  savingToPhone: _savingToPhone,
+                  savingToVault: _savingToVault,
+                  savedToVault: _savedToVault,
+                  onSavePhone: () => _saveComicToPhone(comicResult),
+                  onSaveVault: () => _saveComicToVault(comicResult),
+                  onShare: () => Printing.sharePdf(
+                    bytes: comicResult.bytes,
+                    filename: comicResult.filename,
+                  ),
+                ),
+                const SizedBox(height: 18),
+              ],
+
               if (result != null) ...[
                 _ResultCard(
                   result: result,
@@ -848,6 +1098,14 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
               const SizedBox(height: 10),
 
               _OfflineToolTile(
+                icon: Icons.menu_book_rounded,
+                iconColor: const Color(0xFFEC4899),
+                title: 'Manga / Cómic (CBZ / ZIP) → PDF',
+                subtitle: 'Sin pérdida de calidad • Portada opcional, A5/A4 para imprimir',
+                onTap: _runComicToPdf,
+              ),
+              const SizedBox(height: 10),
+              _OfflineToolTile(
                 icon: Icons.picture_as_pdf_rounded,
                 iconColor: const Color(0xFFEF4444),
                 title: 'Word (.docx) → PDF',
@@ -924,6 +1182,161 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ComicResultCard extends StatelessWidget {
+  const _ComicResultCard({
+    required this.result,
+    required this.sizeLabel,
+    required this.savingToPhone,
+    required this.savingToVault,
+    required this.savedToVault,
+    required this.onSavePhone,
+    required this.onSaveVault,
+    required this.onShare,
+  });
+
+  final ComicPdfResult result;
+  final String sizeLabel;
+  final bool savingToPhone;
+  final bool savingToVault;
+  final bool savedToVault;
+  final VoidCallback onSavePhone;
+  final VoidCallback onSaveVault;
+  final VoidCallback onShare;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.auraColors;
+    final textTheme = Theme.of(context).textTheme;
+    final secs = (result.elapsedMs / 1000).toStringAsFixed(1);
+
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.success.withAlpha(160)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.menu_book_rounded, color: colors.success, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Manga PDF imprimible listo',
+                  style: textTheme.titleMedium?.copyWith(fontSize: 15),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: colors.success.withAlpha(26),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '${secs}s • $sizeLabel',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: colors.success,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            result.filename,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '${result.pageCount} páginas • ${result.pageModeLabel}',
+            style: textTheme.labelMedium,
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size.fromHeight(42),
+                  ),
+                  onPressed: savingToPhone ? null : onSavePhone,
+                  icon: savingToPhone
+                      ? SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colors.onAccent,
+                          ),
+                        )
+                      : const Icon(Icons.download_rounded, size: 18),
+                  label: Text(
+                    savingToPhone ? 'Guardando...' : 'En teléfono',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size.fromHeight(42),
+                    foregroundColor: savedToVault ? colors.success : null,
+                    side: savedToVault
+                        ? BorderSide(color: colors.success)
+                        : null,
+                  ),
+                  onPressed:
+                      (savingToVault || savedToVault) ? null : onSaveVault,
+                  icon: savingToVault
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          savedToVault
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.folder_special_outlined,
+                          size: 18,
+                        ),
+                  label: Text(
+                    savedToVault ? 'En Bóveda ✓' : 'En Bóveda',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(40),
+              ),
+              onPressed: onShare,
+              icon: const Icon(Icons.ios_share_rounded, size: 17),
+              label: const Text('Abrir / Compartir PDF'),
+            ),
+          ),
         ],
       ),
     );
