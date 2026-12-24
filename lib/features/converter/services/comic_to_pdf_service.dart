@@ -49,6 +49,24 @@ class ComicToPdfService {
         lower.endsWith('.webp');
   }
 
+  static String _pdfSafe(String text) {
+    final normalized = text
+        .replaceAll('“', '"')
+        .replaceAll('”', '"')
+        .replaceAll('‘', "'")
+        .replaceAll('’', "'")
+        .replaceAll('—', '-')
+        .replaceAll('–', '-')
+        .replaceAll('…', '...');
+    final buf = StringBuffer();
+    for (final rune in normalized.runes) {
+      if (rune == 9 || rune == 10 || (rune >= 32 && rune <= 255)) {
+        buf.writeCharCode(rune);
+      }
+    }
+    return buf.toString().trim();
+  }
+
   static int _naturalCompare(String a, String b) {
     final reg = RegExp(r'(\d+|\D+)');
     final aParts = reg.allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
@@ -113,6 +131,9 @@ class ComicToPdfService {
     required String originalName,
     required ComicPageSizeMode pageMode,
     Uint8List? customCoverBytes,
+    String? dedicationTitle,
+    String? dedicationText,
+    String? dedicationFooter,
     void Function(String status)? onProgress,
   }) async {
     final sw = Stopwatch()..start();
@@ -148,6 +169,7 @@ class ComicToPdfService {
     final doc = pw.Document(creator: 'AURA SCAN Manga PDF');
     var addedPages = 0;
 
+    // 1. Portada personalizada opcional
     if (customCoverBytes != null && customCoverBytes.isNotEmpty) {
       onProgress?.call('Añadiendo portada personalizada...');
       final coverMem = pw.MemoryImage(customCoverBytes);
@@ -164,6 +186,82 @@ class ComicToPdfService {
       addedPages++;
     }
 
+    // 2. Hoja de dedicatoria opcional (antes de la página 1 del manga)
+    final safeTitle = _pdfSafe(dedicationTitle ?? '');
+    final safeBody = _pdfSafe(dedicationText ?? '');
+    final safeFooter = _pdfSafe(dedicationFooter ?? '');
+    if (safeTitle.isNotEmpty || safeBody.isNotEmpty || safeFooter.isNotEmpty) {
+      onProgress?.call('Diseñando hoja de dedicatoria...');
+      final firstRaw = Uint8List.fromList(imageEntries.first.content as List<int>);
+      final dedFmt = _resolvePageFormat(firstRaw, pageMode);
+      final isLarge = dedFmt.width >= 520;
+
+      doc.addPage(
+        pw.Page(
+          pageFormat: dedFmt,
+          margin: pw.EdgeInsets.all(isLarge ? 42 : 28),
+          build: (_) => pw.Container(
+            width: double.infinity,
+            height: double.infinity,
+            padding: pw.EdgeInsets.all(isLarge ? 30 : 20),
+            decoration: pw.BoxDecoration(
+              border: pw.Border.all(color: PdfColors.grey500, width: 1.0),
+              borderRadius: const pw.BorderRadius.all(pw.Radius.circular(8)),
+            ),
+            child: pw.Column(
+              mainAxisAlignment: pw.MainAxisAlignment.center,
+              crossAxisAlignment: pw.CrossAxisAlignment.center,
+              children: [
+                if (safeTitle.isNotEmpty) ...[
+                  pw.Text(
+                    safeTitle,
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(
+                      fontSize: isLarge ? 22 : 17,
+                      fontWeight: pw.FontWeight.bold,
+                      color: PdfColors.grey900,
+                    ),
+                  ),
+                  pw.SizedBox(height: 12),
+                  pw.Container(
+                    width: 64,
+                    height: 1.2,
+                    color: PdfColors.grey600,
+                  ),
+                  pw.SizedBox(height: 18),
+                ],
+                if (safeBody.isNotEmpty)
+                  pw.Text(
+                    safeBody,
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(
+                      fontSize: isLarge ? 14 : 11.5,
+                      fontStyle: pw.FontStyle.italic,
+                      lineSpacing: 5,
+                      color: PdfColors.grey800,
+                    ),
+                  ),
+                if (safeFooter.isNotEmpty) ...[
+                  pw.SizedBox(height: 26),
+                  pw.Text(
+                    safeFooter,
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(
+                      fontSize: isLarge ? 12 : 10,
+                      fontWeight: pw.FontWeight.bold,
+                      color: PdfColors.grey700,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+      addedPages++;
+    }
+
+    // 3. Páginas del manga sin pérdida de calidad
     final total = imageEntries.length;
     for (var i = 0; i < total; i++) {
       final entry = imageEntries[i];

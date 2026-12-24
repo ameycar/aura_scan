@@ -512,9 +512,13 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
     var selectedMode = ComicPageSizeMode.original;
     Uint8List? customCoverBytes;
     String coverName = '';
+    final dedTitleCtrl = TextEditingController();
+    final dedBodyCtrl = TextEditingController();
+    final dedFooterCtrl = TextEditingController();
 
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: context.auraColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
@@ -524,100 +528,150 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
           final colors = ctx.auraColors;
           return SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.menu_book_rounded, color: colors.accent),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Manga / Cómic → PDF sin pérdida',
-                        style: Theme.of(ctx).textTheme.titleMedium,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Incrusta las imágenes originales sin recomprimir. Ideal para imprimir y encuadernar.',
-                    style: Theme.of(ctx).textTheme.labelMedium,
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Tamaño de página:',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Original (0 % pérdida)'),
-                        selected: selectedMode == ComicPageSizeMode.original,
-                        onSelected: (_) => setModalState(
-                          () => selectedMode = ComicPageSizeMode.original,
+              padding: EdgeInsets.fromLTRB(
+                18,
+                16,
+                18,
+                MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.menu_book_rounded, color: colors.accent),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Manga / Cómic → PDF sin pérdida',
+                            style: Theme.of(ctx).textTheme.titleMedium,
+                          ),
                         ),
-                      ),
-                      ChoiceChip(
-                        label: const Text('A5 (Manga)'),
-                        selected: selectedMode == ComicPageSizeMode.a5,
-                        onSelected: (_) => setModalState(
-                          () => selectedMode = ComicPageSizeMode.a5,
-                        ),
-                      ),
-                      ChoiceChip(
-                        label: const Text('A4'),
-                        selected: selectedMode == ComicPageSizeMode.a4,
-                        onSelected: (_) => setModalState(
-                          () => selectedMode = ComicPageSizeMode.a4,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final picked = await _picker.pickImage(
-                        source: ImageSource.gallery,
-                      );
-                      if (picked == null) return;
-                      final bytes = await picked.readAsBytes();
-                      setModalState(() {
-                        customCoverBytes = bytes;
-                        coverName = picked.name;
-                      });
-                    },
-                    icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-                    label: Text(
-                      coverName.isEmpty
-                          ? 'Añadir portada personalizada (opcional)'
-                          : 'Portada: $coverName',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        minimumSize: const Size.fromHeight(46),
-                      ),
-                      onPressed: () => Navigator.pop(sheetCtx, true),
-                      icon: const Icon(Icons.folder_open_rounded, size: 19),
-                      label: const Text('Elegir archivo .cbz / .zip / .cbr'),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Incrusta las imágenes originales sin recomprimir. Agrega portada y dedicatoria para regalar.',
+                      style: Theme.of(ctx).textTheme.labelMedium,
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Tamaño de página:',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Original (0 % pérdida)'),
+                          selected: selectedMode == ComicPageSizeMode.original,
+                          onSelected: (_) => setModalState(
+                            () => selectedMode = ComicPageSizeMode.original,
+                          ),
+                        ),
+                        ChoiceChip(
+                          label: const Text('A5 (Manga)'),
+                          selected: selectedMode == ComicPageSizeMode.a5,
+                          onSelected: (_) => setModalState(
+                            () => selectedMode = ComicPageSizeMode.a5,
+                          ),
+                        ),
+                        ChoiceChip(
+                          label: const Text('A4'),
+                          selected: selectedMode == ComicPageSizeMode.a4,
+                          onSelected: (_) => setModalState(
+                            () => selectedMode = ComicPageSizeMode.a4,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final picked = await _picker.pickImage(
+                          source: ImageSource.gallery,
+                        );
+                        if (picked == null) return;
+                        final bytes = await picked.readAsBytes();
+                        setModalState(() {
+                          customCoverBytes = bytes;
+                          coverName = picked.name;
+                        });
+                      },
+                      icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                      label: Text(
+                        coverName.isEmpty
+                            ? 'Añadir portada personalizada (opcional)'
+                            : 'Portada: $coverName',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Hoja de dedicatoria (opcional):',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: dedTitleCtrl,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: const InputDecoration(
+                        labelText: 'Título (ej: Para ti, con mucho cariño)',
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: dedBodyCtrl,
+                      textCapitalization: TextCapitalization.sentences,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Mensaje / Dedicatoria',
+                        hintText: 'Escribe unas palabras que irán antes de la página 1...',
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: dedFooterCtrl,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: const InputDecoration(
+                        labelText: 'Firma y fecha (ej: Con amor, Papá • 2026)',
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                        ),
+                        onPressed: () => Navigator.pop(sheetCtx, true),
+                        icon: const Icon(Icons.folder_open_rounded, size: 19),
+                        label: const Text('Elegir archivo .cbz / .zip / .cbr'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           );
         },
       ),
     );
+
+    final dedTitle = dedTitleCtrl.text.trim();
+    final dedBody = dedBodyCtrl.text.trim();
+    final dedFooter = dedFooterCtrl.text.trim();
+    dedTitleCtrl.dispose();
+    dedBodyCtrl.dispose();
+    dedFooterCtrl.dispose();
 
     if (confirmed != true || !mounted) return;
 
@@ -640,6 +694,9 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
         originalName: file.name,
         pageMode: selectedMode,
         customCoverBytes: customCoverBytes,
+        dedicationTitle: dedTitle,
+        dedicationText: dedBody,
+        dedicationFooter: dedFooter,
         onProgress: (msg) {
           if (mounted) setState(() => _statusMessage = msg);
         },
@@ -1101,7 +1158,7 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
                 icon: Icons.menu_book_rounded,
                 iconColor: const Color(0xFFEC4899),
                 title: 'Manga / Cómic (CBZ / ZIP) → PDF',
-                subtitle: 'Sin pérdida de calidad • Portada opcional, A5/A4 para imprimir',
+                subtitle: 'Sin pérdida • Portada, dedicatoria y A5/A4 para imprimir',
                 onTap: _runComicToPdf,
               ),
               const SizedBox(height: 10),
