@@ -676,21 +676,33 @@ class _ConverterScreenState extends ConsumerState<ConverterScreen> {
     if (confirmed != true || !mounted) return;
 
     try {
+      // FileType.any evita que Android bloquee archivos .cbz/.zip en Drive o sin extensión
       final res = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: const ['cbz', 'zip', 'cbr'],
-        withData: true,
+        type: FileType.any,
+        withData: kIsWeb,
       );
       final file = res?.files.first;
-      if (file == null || file.bytes == null || file.bytes!.isEmpty) return;
+      if (file == null) return;
 
       setState(() {
         _processing = true;
-        _statusMessage = 'Abriendo ${file.name}...';
+        _statusMessage = 'Leyendo ${file.name}...';
       });
 
+      Uint8List? archiveBytes = file.bytes;
+      if ((archiveBytes == null || archiveBytes.isEmpty) &&
+          !kIsWeb &&
+          file.path != null &&
+          file.path!.isNotEmpty) {
+        archiveBytes = await XFile(file.path!).readAsBytes();
+      }
+
+      if (archiveBytes == null || archiveBytes.isEmpty) {
+        throw Exception('No se pudo leer el archivo seleccionado.');
+      }
+
       final comicResult = await ComicToPdfService.convertArchiveToPdf(
-        archiveBytes: file.bytes!,
+        archiveBytes: archiveBytes,
         originalName: file.name,
         pageMode: selectedMode,
         customCoverBytes: customCoverBytes,
