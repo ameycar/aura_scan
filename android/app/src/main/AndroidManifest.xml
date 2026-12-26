@@ -28,7 +28,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
 
-            <!-- Aparecer en "Abrir con" para imágenes, PDF y archivos de manga/ZIP -->
+            <!-- Aparecer en "Abrir con" para imágenes, PDF y archivos de manga (CBZ/CBR/ZIP/RAR) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -38,6 +38,10 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-cbz" />
                 <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/x-cbr" />
+                <data android:mimeType="application/vnd.comicbook-rar" />
+                <data android:mimeType="application/x-rar-compressed" />
+                <data android:mimeType="application/vnd.rar" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
 
@@ -48,6 +52,9 @@
                 <data android:mimeType="image/*" />
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-cbr" />
+                <data android:mimeType="application/x-rar-compressed" />
+                <data android:mimeType="application/vnd.rar" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>

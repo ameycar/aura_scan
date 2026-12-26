@@ -1,5 +1,7 @@
-import 'dart:typed_data';
+import 'dart:io';
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -29,6 +31,9 @@ class ComicPdfResult {
 }
 
 class ComicToPdfService {
+  static const MethodChannel _cbrChannel =
+      MethodChannel('com.aurascan.aura_scan/cbr');
+
   static bool _isRarSignature(Uint8List bytes) {
     // Firma RAR4/RAR5: "Rar!\x1A\x07"
     return bytes.length >= 6 &&
@@ -38,6 +43,59 @@ class ComicToPdfService {
         bytes[3] == 0x21 &&
         bytes[4] == 0x1A &&
         bytes[5] == 0x07;
+  }
+
+  static bool _isRar5Signature(Uint8List bytes) {
+    // Firma RAR5: "Rar!\x1A\x07\x01\x00"
+    return bytes.length >= 8 &&
+        _isRarSignature(bytes) &&
+        bytes[6] == 0x01 &&
+        bytes[7] == 0x00;
+  }
+
+  static Future<Uint8List> _convertRarBytesToZipAndroid(
+    Uint8List rarBytes,
+    void Function(String status)? onProgress,
+  ) async {
+    if (_isRar5Signature(rarBytes)) {
+      throw Exception(
+        'Este .cbr usa compresión RAR5. Reempaquétalo como .zip o .cbz desde WinRAR/RAR para convertirlo sin pérdida.',
+      );
+    }
+
+    if (kIsWeb || !Platform.isAndroid) {
+      throw Exception(
+        'La descompresión nativa de .cbr (RAR) solo está disponible en la app Android. En Web usa .cbz o .zip.',
+      );
+    }
+
+    onProgress?.call('Descomprimiendo archivo .cbr (RAR) en Android...');
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final tempDir = Directory.systemTemp;
+    final inputFile = File('${tempDir.path}/aura_in_$ts.cbr');
+    final outputFile = File('${tempDir.path}/aura_out_$ts.zip');
+
+    try {
+      await inputFile.writeAsBytes(rarBytes, flush: true);
+      await _cbrChannel.invokeMethod<int>('extractRarToZip', {
+        'inputPath': inputFile.path,
+        'outputPath': outputFile.path,
+      });
+
+      if (!await outputFile.exists()) {
+        throw Exception('No se pudo generar el paquete temporal del manga.');
+      }
+      return await outputFile.readAsBytes();
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Error al descomprimir el archivo .cbr.');
+    } finally {
+      if (await inputFile.exists()) {
+        await inputFile.delete();
+      }
+      if (await outputFile.exists()) {
+        await outputFile.delete();
+      }
+    }
   }
 
   static bool _isSupportedImageName(String name) {
@@ -138,20 +196,18 @@ class ComicToPdfService {
   }) async {
     final sw = Stopwatch()..start();
 
+    var zipBytes = archiveBytes;
     if (_isRarSignature(archiveBytes)) {
-      throw Exception(
-        'Este archivo .cbr está comprimido en formato RAR propietario. '
-        'Para convertirlo sin pérdida desde el celular, descomprímelo y guárdalo como .zip o .cbz (con WinRAR o 7-Zip).',
-      );
+      zipBytes = await _convertRarBytesToZipAndroid(archiveBytes, onProgress);
     }
 
     onProgress?.call('Extrayendo páginas del manga...');
     late Archive archive;
     try {
-      archive = ZipDecoder().decodeBytes(archiveBytes);
+      archive = ZipDecoder().decodeBytes(zipBytes);
     } catch (_) {
       throw Exception(
-        'No se pudo abrir el archivo. Asegúrate de que sea un .cbz o .zip válido.',
+        'No se pudo abrir el archivo. Asegúrate de que sea un .cbr, .cbz o .zip válido.',
       );
     }
 
@@ -294,7 +350,7 @@ class ComicToPdfService {
     sw.stop();
 
     final baseName = originalName
-        .replaceAll(RegExp(r'\.(cbz|cbr|zip)$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\.(cbz|cbr|zip|rar)$', caseSensitive: false), '')
         .trim();
     final safeName = baseName.isNotEmpty ? baseName : 'Manga_AURA';
     final modeLabel = switch (pageMode) {
