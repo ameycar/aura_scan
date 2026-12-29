@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/l10n/aura_l10n.dart';
 import '../../core/theme/app_theme.dart';
+import '../../features/settings/providers/preferences_provider.dart';
 
-class AuraScaffoldShell extends StatelessWidget {
+class AuraScaffoldShell extends ConsumerWidget {
   const AuraScaffoldShell({
     super.key,
     required this.navigationShell,
@@ -18,9 +21,12 @@ class AuraScaffoldShell extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.auraColors;
     final currentIndex = navigationShell.currentIndex;
+    final lang = ref.watch(
+      preferencesProvider.select((p) => p.languageCode),
+    );
 
     return Scaffold(
       body: navigationShell,
@@ -41,31 +47,32 @@ class AuraScaffoldShell extends StatelessWidget {
                 _NavItem(
                   icon: Icons.home_outlined,
                   activeIcon: Icons.home_rounded,
-                  label: 'Inicio',
+                  label: AuraL10n.t(lang, 'home'),
                   isSelected: currentIndex == 0,
                   onTap: () => _onTapBranch(0),
                 ),
                 _NavItem(
                   icon: Icons.folder_outlined,
                   activeIcon: Icons.folder_rounded,
-                  label: 'Documentos',
+                  label: AuraL10n.t(lang, 'documents'),
                   isSelected: currentIndex == 1,
                   onTap: () => _onTapBranch(1),
                 ),
                 _CenterScanButton(
+                  semanticLabel: AuraL10n.t(lang, 'scan_doc'),
                   onTap: () => context.push('/scanner'),
                 ),
                 _NavItem(
                   icon: Icons.bar_chart_outlined,
                   activeIcon: Icons.bar_chart_rounded,
-                  label: 'Finanzas',
+                  label: AuraL10n.t(lang, 'finance'),
                   isSelected: currentIndex == 2,
                   onTap: () => _onTapBranch(2),
                 ),
                 _NavItem(
                   icon: Icons.settings_outlined,
                   activeIcon: Icons.settings_rounded,
-                  label: 'Ajustes',
+                  label: AuraL10n.t(lang, 'settings'),
                   isSelected: currentIndex == 3,
                   onTap: () => _onTapBranch(3),
                 ),
@@ -129,8 +136,12 @@ class _NavItem extends StatelessWidget {
 }
 
 class _CenterScanButton extends StatelessWidget {
-  const _CenterScanButton({required this.onTap});
+  const _CenterScanButton({
+    required this.semanticLabel,
+    required this.onTap,
+  });
 
+  final String semanticLabel;
   final VoidCallback onTap;
 
   @override
@@ -141,7 +152,7 @@ class _CenterScanButton extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6),
       child: Semantics(
         button: true,
-        label: 'Escanear documento',
+        label: semanticLabel,
         child: Material(
           color: colors.accent,
           borderRadius: BorderRadius.circular(14),

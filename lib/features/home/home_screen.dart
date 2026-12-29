@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../core/l10n/aura_l10n.dart';
 import '../../core/theme/app_theme.dart';
 import '../count/providers/count_history_provider.dart';
 import '../documents/models/aura_document.dart';
@@ -31,6 +32,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _quickImport() async {
+    final lang = ref.read(preferencesProvider).languageCode;
     try {
       final pages = await ScannerEngine.importFromGallery();
       if (!mounted || pages.isEmpty) return;
@@ -41,7 +43,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudo importar: $e')),
+        SnackBar(content: Text('${AuraL10n.t(lang, 'import_error')}: $e')),
       );
     }
   }
@@ -62,6 +64,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final colors = context.auraColors;
     final textTheme = Theme.of(context).textTheme;
     final prefs = ref.watch(preferencesProvider);
+    final lang = prefs.languageCode;
+    String t(String key) => AuraL10n.t(lang, key);
+
     final documents = ref.watch(documentsProvider);
     final transactions = ref.watch(financeProvider);
     final radarAlerts = ref.watch(radarProvider);
@@ -81,8 +86,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final lowStockCount = inventoryItems.where((i) => i.isLowStock).length;
 
     final statusLabel = prefs.onlineAiEnabled
-        ? 'Híbrido'
-        : (prefs.cloudSyncEnabled ? 'Respaldo' : 'Local');
+        ? t('status_hybrid')
+        : (prefs.cloudSyncEnabled ? t('status_backup') : t('status_local'));
     final statusIcon = prefs.onlineAiEnabled
         ? Icons.cloud_sync_outlined
         : (prefs.cloudSyncEnabled
@@ -232,12 +237,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             const SizedBox(height: 18),
 
             Text(
-              'Tu asistente documental',
+              t('home_title'),
               style: textTheme.headlineMedium?.copyWith(fontSize: 24),
             ),
             const SizedBox(height: 4),
             Text(
-              'Escanea, organiza y convierte tus documentos. Funciones esenciales disponibles sin conexión.',
+              t('home_subtitle'),
               style: textTheme.bodyMedium?.copyWith(
                 color: colors.textSecondary,
               ),
@@ -254,10 +259,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 context.go('/documents');
               },
               decoration: InputDecoration(
-                hintText: 'Buscar por nombre, tipo o texto...',
+                hintText: t('search_hint'),
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: IconButton(
-                  tooltip: 'Ir a búsqueda',
+                  tooltip: t('go_search'),
                   onPressed: () {
                     ref
                         .read(documentsSearchQueryProvider.notifier)
@@ -317,7 +322,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'Escanear documento',
+                                      t('scan_doc'),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: textTheme.titleMedium?.copyWith(
@@ -328,7 +333,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      'Factura, recibo o DNI',
+                                      t('scan_doc_sub'),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: textTheme.bodyMedium?.copyWith(
@@ -372,7 +377,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Importar',
+                            t('import'),
                             style: textTheme.labelMedium?.copyWith(
                               color: colors.textPrimary,
                               fontWeight: FontWeight.w600,
@@ -422,13 +427,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Lector de código QR y Barras',
+                              t('qr_title'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: textTheme.titleMedium?.copyWith(fontSize: 13),
                             ),
                             Text(
-                              'Abre links o exporta datos a PDF, Word y Excel',
+                              t('qr_sub'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: textTheme.labelMedium?.copyWith(fontSize: 11),
@@ -477,37 +482,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               children: [
                 _QuickModuleCard(
                   icon: Icons.badge_outlined,
-                  title: 'Modo DNI',
-                  subtitle: 'Doble cara en 1 hoja',
+                  title: t('id_mode'),
+                  subtitle: t('id_mode_sub'),
                   onTap: () => context.push('/scanner?mode=2'),
                 ),
                 _QuickModuleCard(
                   icon: Icons.transform_rounded,
-                  title: 'Conversor Pro',
+                  title: t('converter'),
                   subtitle: 'Word, Excel, PPTX, PDF',
-                  badge: 'IA',
+                  badge: t('ai_badge'),
                   badgeColor: colors.accent,
                   onTap: () => context.push('/converter'),
                 ),
                 _QuickModuleCard(
                   icon: Icons.receipt_long_outlined,
-                  title: 'Finanzas',
-                  subtitle: 'Gastos e informes',
+                  title: t('finance'),
+                  subtitle: t('finance_sub'),
                   onTap: () => context.go('/finance'),
                 ),
                 _QuickModuleCard(
                   icon: Icons.folder_copy_outlined,
-                  title: 'Bóveda',
-                  subtitle: 'Carpetas y OCR',
+                  title: t('vault'),
+                  subtitle: t('vault_sub'),
                   onTap: () => context.go('/documents'),
                 ),
                 _QuickModuleCard(
                   icon: Icons.inventory_2_outlined,
-                  title: 'Inventario',
+                  title: t('inventory'),
                   subtitle: lowStockCount > 0
-                      ? '${inventoryItems.length} ítems • $lowStockCount bajo'
-                      : '${inventoryItems.length} ítems en almacén',
-                  badge: lowStockCount > 0 ? '$lowStockCount bajo' : null,
+                      ? '${inventoryItems.length} ${t('items')} • $lowStockCount ${t('low')}'
+                      : '${inventoryItems.length} ${t('items_in_stock')}',
+                  badge: lowStockCount > 0
+                      ? '$lowStockCount ${t('low')}'
+                      : null,
                   badgeColor: colors.danger,
                   onTap: () => context.push('/inventory'),
                 ),
@@ -515,9 +522,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   icon: Icons.format_list_numbered_rtl_rounded,
                   title: 'AURA COUNT',
                   subtitle: countHistory.isNotEmpty
-                      ? '${countHistory.length} conteos guardados'
-                      : 'Conteo visual con IA',
-                  badge: prefs.hasGeminiApiKey ? 'IA' : null,
+                      ? '${countHistory.length} ${t('saved_counts')}'
+                      : t('visual_count_ai'),
+                  badge: prefs.hasGeminiApiKey ? t('ai_badge') : null,
                   badgeColor: colors.success,
                   onTap: () => context.push('/count'),
                 ),
@@ -525,7 +532,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 14),
 
-            // Tarjeta de AURA RADAR (vencimientos y alertas locales)
             Material(
               color: colors.surface,
               borderRadius: BorderRadius.circular(12),
@@ -568,7 +574,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'AURA RADAR • Vencimientos',
+                              t('radar_title'),
                               style: textTheme.titleMedium?.copyWith(
                                 fontSize: 14,
                               ),
@@ -577,7 +583,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             Text(
                               nextAlert != null
                                   ? '${nextAlert.title} (${nextAlert.statusLabel})'
-                                  : 'Alertas locales de recibos, DNI y contratos',
+                                  : t('radar_sub'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: textTheme.labelMedium,
@@ -621,7 +627,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 10),
 
-            // Hub único AURA BUSINESS (Extract, Compare, Proveedores e Informes)
             Material(
               color: colors.surface,
               borderRadius: BorderRadius.circular(12),
@@ -662,7 +667,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               prefs.businessModeEnabled &&
                                       prefs.businessName.isNotEmpty
                                   ? 'AURA BUSINESS • ${prefs.businessName}'
-                                  : 'AURA BUSINESS • Hub Pro',
+                                  : t('business_hub'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: textTheme.titleMedium?.copyWith(
@@ -671,7 +676,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Excel contable, comparador, proveedores e informes PDF',
+                              t('business_sub'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: textTheme.labelMedium,
@@ -690,7 +695,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          prefs.businessModeEnabled ? 'PRO' : 'ABRIR',
+                          prefs.businessModeEnabled ? 'PRO' : t('open'),
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
@@ -727,7 +732,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         children: [
                           Expanded(
                             child: _MiniMetric(
-                              label: 'Gastos mes',
+                              label: t('month_expenses'),
                               value: prefs.formatAmount(
                                 monthFinance.totalExpenses,
                               ),
@@ -741,7 +746,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                           Expanded(
                             child: _MiniMetric(
-                              label: 'Ingresos',
+                              label: t('income'),
                               value: prefs.formatAmount(
                                 monthFinance.totalIncome,
                               ),
@@ -755,7 +760,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                           Expanded(
                             child: _MiniMetric(
-                              label: 'Balance',
+                              label: t('balance'),
                               value: prefs.formatAmount(monthFinance.balance),
                               valueColor: monthFinance.balance >= 0
                                   ? colors.accent
@@ -777,7 +782,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Almacenamiento local: $totalStorage utilizados • ${documents.length} ${documents.length == 1 ? 'documento' : 'documentos'}',
+                              '${t('local_storage')}: $totalStorage ${t('used')} • ${documents.length} ${documents.length == 1 ? t('doc_singular') : t('doc_plural')}',
                               style: textTheme.labelMedium,
                             ),
                           ),
@@ -793,10 +798,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Documentos recientes', style: textTheme.titleMedium),
+                Text(t('recent_docs'), style: textTheme.titleMedium),
                 TextButton(
                   onPressed: () => context.go('/documents'),
-                  child: const Text('Ver todos'),
+                  child: Text(t('see_all')),
                 ),
               ],
             ),
@@ -819,12 +824,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      'Aún no tienes documentos',
+                      t('no_docs_title'),
                       style: textTheme.titleMedium?.copyWith(fontSize: 15),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Tus escaneos se guardarán de forma privada únicamente en este dispositivo.',
+                      t('no_docs_sub'),
                       textAlign: TextAlign.center,
                       style: textTheme.labelMedium?.copyWith(fontSize: 13),
                     ),
@@ -839,6 +844,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         padding: const EdgeInsets.only(bottom: 10),
                         child: _RecentDocumentTile(
                           document: doc,
+                          pageShort: t('page_short'),
                           onTap: () =>
                               context.push('/documents/view', extra: doc),
                         ),
@@ -987,10 +993,12 @@ class _MiniMetric extends StatelessWidget {
 class _RecentDocumentTile extends StatelessWidget {
   const _RecentDocumentTile({
     required this.document,
+    required this.pageShort,
     required this.onTap,
   });
 
   final AuraDocument document;
+  final String pageShort;
   final VoidCallback onTap;
 
   @override
@@ -1070,7 +1078,7 @@ class _RecentDocumentTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${document.category} • ${document.pageCount} pág • ${document.formattedSize}',
+                      '${document.category} • ${document.pageCount} $pageShort • ${document.formattedSize}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.labelMedium,
