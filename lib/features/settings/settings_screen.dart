@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/aura_cloud_defaults.dart';
+import '../../core/l10n/aura_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
-import 'package:go_router/go_router.dart';
+import '../billing/aura_plus_paywall.dart';
 import '../count/providers/count_history_provider.dart';
-import '../inventory/providers/inventory_provider.dart';
-import '../signature/providers/signature_provider.dart';
 import '../documents/providers/documents_provider.dart';
 import '../finance/providers/finance_provider.dart';
+import '../inventory/providers/inventory_provider.dart';
 import '../security/biometric_service.dart';
+import '../signature/providers/signature_provider.dart';
 import 'providers/preferences_provider.dart';
 import 'services/backup_service.dart';
 
@@ -334,64 +336,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       return;
     }
 
-    final colors = context.auraColors;
-    final textTheme = Theme.of(context).textTheme;
-    final activate = await showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: colors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (modalContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.workspace_premium_rounded,
-                    color: AppColors.goldAccent,
-                    size: 26,
-                  ),
-                  const SizedBox(width: 10),
-                  Text('AURA PLUS', style: textTheme.titleLarge),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Desbloquea el tema Executive Gold (Obsidiana y oro champán) junto con herramientas avanzadas de respaldo y exportación.',
-                style: textTheme.bodyMedium?.copyWith(
-                  color: colors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.goldAccent,
-                  foregroundColor: const Color(0xFF080C14),
-                ),
-                onPressed: () => Navigator.pop(modalContext, true),
-                child: const Text('Activar vista previa AURA PLUS (Gratis)'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: () => Navigator.pop(modalContext, false),
-                child: const Text('Ahora no'),
-              ),
-            ],
-          ),
-        ),
-      ),
+    final unlocked = await showAuraPlusPaywall(
+      context,
+      reason:
+          'Desbloquea el tema Executive Gold e IA en la nube sin límite diario.',
     );
 
-    if (activate != true || !mounted) return;
-    await ref.read(preferencesProvider.notifier).setAuraPlusUnlocked(true);
-    await ref
-        .read(themeControllerProvider.notifier)
-        .setTheme(AuraThemeMode.executiveGold);
+    if (unlocked && mounted) {
+      await ref
+          .read(themeControllerProvider.notifier)
+          .setTheme(AuraThemeMode.executiveGold);
+    }
   }
 
   Future<void> _configureVaultPin() async {
@@ -519,9 +474,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             const SizedBox(height: 8),
             for (final item in const [
-              ('PEN', 'Español • Sol peruano (S/)'),
-              ('USD', 'Español • Dólar estadounidense (US\$)'),
-              ('EUR', 'Español • Euro (€)'),
+              ('PEN', 'Sol peruano (S/)'),
+              ('USD', 'Dólar estadounidense (US\$)'),
+              ('EUR', 'Euro (€)'),
             ])
               ListTile(
                 title: Text(item.$2),
@@ -709,7 +664,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Ajustes'),
+        title: Text(AuraL10n.t(prefs.languageCode, 'settings')),
+        actions: [
+          IconButton(
+            tooltip: AuraL10n.t(prefs.languageCode, 'select_language'),
+            icon: const Icon(Icons.language_rounded),
+            onPressed: () => showAuraLanguageSelector(context, ref),
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
@@ -1021,9 +983,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
                 const Divider(),
                 ListTile(
+                  leading: Icon(Icons.language_rounded, color: colors.accent),
+                  title: Text(AuraL10n.t(prefs.languageCode, 'language')),
+                  subtitle: Text(prefs.languageLabel),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => showAuraLanguageSelector(context, ref),
+                ),
+                const Divider(),
+                ListTile(
                   leading: Icon(Icons.public_rounded, color: colors.accent),
-                  title: const Text('Idioma y moneda'),
-                  subtitle: Text('Español • ${prefs.currencyLabel}'),
+                  title: const Text('Moneda principal'),
+                  subtitle: Text(prefs.currencyLabel),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: _selectCurrency,
                 ),

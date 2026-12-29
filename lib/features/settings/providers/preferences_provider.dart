@@ -13,6 +13,7 @@ String _todayQuotaKey() {
 class AppPreferences {
   const AppPreferences({
     this.currency = 'PEN',
+    this.languageCode = 'es',
     this.cloudSyncEnabled = false,
     this.vaultPin,
     this.biometricEnabled = false,
@@ -34,6 +35,7 @@ class AppPreferences {
   static const int dailyFreeAiLimit = 5;
 
   final String currency; // PEN, USD, EUR
+  final String languageCode; // es, en, pt
   final bool cloudSyncEnabled;
   final String? vaultPin;
   final bool biometricEnabled;
@@ -78,6 +80,12 @@ class AppPreferences {
         _ => 'PEN (S/)',
       };
 
+  String get languageLabel => switch (languageCode) {
+        'en' => 'English',
+        'pt' => 'Português',
+        _ => 'Español',
+      };
+
   String formatAmount(double amount) {
     return '$currencySymbol ${amount.toStringAsFixed(2)}';
   }
@@ -94,6 +102,7 @@ class AppPreferences {
 
   AppPreferences copyWith({
     String? currency,
+    String? languageCode,
     bool? cloudSyncEnabled,
     String? vaultPin,
     bool clearVaultPin = false,
@@ -114,6 +123,7 @@ class AppPreferences {
   }) {
     return AppPreferences(
       currency: currency ?? this.currency,
+      languageCode: languageCode ?? this.languageCode,
       cloudSyncEnabled: cloudSyncEnabled ?? this.cloudSyncEnabled,
       vaultPin: clearVaultPin ? null : (vaultPin ?? this.vaultPin),
       biometricEnabled: biometricEnabled ?? this.biometricEnabled,
@@ -136,6 +146,7 @@ class AppPreferences {
   Map<String, dynamic> toJson() {
     return {
       'currency': currency,
+      'languageCode': languageCode,
       'cloudSyncEnabled': cloudSyncEnabled,
       'vaultPin': vaultPin,
       'biometricEnabled': biometricEnabled,
@@ -166,6 +177,7 @@ class AppPreferences {
 
     return AppPreferences(
       currency: json['currency'] as String? ?? 'PEN',
+      languageCode: json['languageCode'] as String? ?? 'es',
       cloudSyncEnabled: json['cloudSyncEnabled'] as bool? ?? false,
       vaultPin: json['vaultPin'] as String?,
       biometricEnabled: json['biometricEnabled'] as bool? ?? false,
@@ -219,6 +231,10 @@ class PreferencesController extends Notifier<AppPreferences> {
 
   Future<void> setCurrency(String code) async {
     await _save(state.copyWith(currency: code));
+  }
+
+  Future<void> setLanguage(String code) async {
+    await _save(state.copyWith(languageCode: code));
   }
 
   Future<void> setCloudSyncEnabled(bool enabled) async {
